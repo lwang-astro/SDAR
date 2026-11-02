@@ -1,5 +1,6 @@
 # read AR snapshot
 from .base import *
+from .base import enablePathInit
 from .particle import *
 
 class SDARParticle(SimpleParticle):
@@ -60,6 +61,7 @@ class SDARInfo(DictNpArrayMix):
         keys=[["ds", np.float64], ["time_offset", np.float64], ["r_break_crit", np.float64]]
         DictNpArrayMix.__init__(self, keys, _dat, _offset, _append, **kwargs)   
 
+@enablePathInit
 class SDARData(DictNpArrayMix):
     """ SDAR integrator print column data, used in original SDAR sample code
     Keys: (class members)
@@ -96,6 +98,19 @@ class SDARData(DictNpArrayMix):
         particles (ParticleGroup): particle group, depending on the keyword argument 'member_type' and 'cm_type'
 
     """
+
+    # Layout-parameter declaration for the generic schema detection and the
+    # output-meta/1 sidecar (see DictNpArrayMix in sdar.base; the sample tool
+    # ar writes <input>.meta with these flags). N_particle is a per-run count:
+    # sidecar/explicit only, not enumerated. perturber_type stays explicit.
+    LAYOUT_PARAMS = {
+        'slowdown': (False, True),
+        'g_func': (False, True),
+        'include_H_approx': (False, True),
+        'time_measure': (False, True),
+        'float_type': (np.float64, np.float128),
+    }
+
     def __init__(self, _dat=None, _offset=int(0), _append=False, **kwargs):
         """ DictNpArrayMix type initialzation, see help(DictNpArrayMix.__init__)
 

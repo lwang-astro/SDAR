@@ -571,6 +571,48 @@ int main(int argc, char **argv){
     
     // integration loop
     const int n_particle = sym_int.particles.getSize();
+
+    // output-meta/1 sidecar: tags the reader layout of the print/binary outputs
+    // for the Python readers (sdar.SDARData); see docs/output-meta-sidecar-plan.md.
+    // Written here so the per-run particle count can be recorded as well.
+    {
+        std::FILE* fmeta = std::fopen((std::string(filename) + ".meta").c_str(),"w");
+        if (fmeta==NULL) {
+            std::cerr<<"Error: meta file "<<filename<<".meta cannot be open!\n";
+            abort();
+        }
+        fprintf(fmeta, "# output-meta/1: output schema tag; see docs/output-meta-sidecar-plan.md\n");
+        fprintf(fmeta, "format = output-meta/1\n");
+        fprintf(fmeta, "producer = sdar-ar\n");
+#ifdef USE_MPFRC
+        fprintf(fmeta, "layout.float_type = float128\n");
+#else
+        fprintf(fmeta, "layout.float_type = float64\n");
+#endif
+#ifdef AR_SLOWDOWN_TREE
+        fprintf(fmeta, "layout.slowdown = true\n");
+#else
+        fprintf(fmeta, "layout.slowdown = false\n");
+#endif
+#ifdef AR_G_FUNC
+        fprintf(fmeta, "layout.g_func = true\n");
+#else
+        fprintf(fmeta, "layout.g_func = false\n");
+#endif
+#ifdef AR_PRINT_H_APPROX
+        fprintf(fmeta, "layout.include_H_approx = true\n");
+#else
+        fprintf(fmeta, "layout.include_H_approx = false\n");
+#endif
+#ifdef SDAR_TIME_MEASURE
+        fprintf(fmeta, "layout.time_measure = true\n");
+#else
+        fprintf(fmeta, "layout.time_measure = false\n");
+#endif
+        fprintf(fmeta, "layout.N_particle = %d\n", n_particle);
+        fclose(fmeta);
+    }
+
     // Fix C: production-mode break check state (record only, does not stop integration)
     bool break_recorded = false;
     auto CheckBreakEvent = [&] () {
@@ -705,6 +747,23 @@ int main(int argc, char **argv){
     }
     sym_int.writeBinary(fout);
     fclose(fout);
+
+    // record the FINAL slowdown-pair count next to the dump above (the sidecar
+    // describes the .last file; a later layout.N_sd line overrides the startup
+    // one in the parser, which keeps the last occurrence)
+    {
+        std::FILE* fmeta = std::fopen((std::string(filename) + ".meta").c_str(),"a");
+        if (fmeta!=NULL) {
+#ifdef AR_SLOWDOWN_ARRAY
+            fprintf(fmeta, "layout.N_sd = %d\n", sym_int.binary_slowdown.getSize());
+#elif AR_SLOWDOWN_TREE
+            fprintf(fmeta, "layout.N_sd = %d\n", sym_int.info.binarytree.getSize());
+#else
+            fprintf(fmeta, "layout.N_sd = 0\n");
+#endif
+            fclose(fmeta);
+        }
+    }
 
 #ifdef USE_CM_FRAME
     sym_int.info.getBinaryTreeRoot().shiftToOriginFrame();

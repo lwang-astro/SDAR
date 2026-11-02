@@ -1,5 +1,6 @@
 # read AR snapshot
 from .base import *
+from .base import enablePathInit
 from .particle import *
 from .ar import *
 
@@ -106,6 +107,7 @@ class HermiteProfile(DictNpArrayMix):
                 keys = keys + [["prof_total", np.float64], ["prof_h4_single", np.float64], ["prof_h4_group", np.float64], ["prof_adjust", np.float64], ["prof_init", np.float64], ["prof_modify_single", np.float64], ["prof_select_act", np.float64], ["prof_ar", np.float64]]
         DictNpArrayMix.__init__(self, keys, _dat, _offset, _append, **kwargs)
 
+@enablePathInit
 class HermiteData(DictNpArrayMix):
     """ Hermite+SDAR integrator print column data, used in petar.hard.debug
     Keys: (class members)
@@ -133,6 +135,15 @@ class HermiteData(DictNpArrayMix):
             time_measure: bool (False)
                 if True, add time measure keys in profile
         """
+
+        # Layout-parameter declaration for the generic schema detection and
+        # the output-meta/1 sidecar (see DictNpArrayMix in sdar.base; the
+        # sample tool hermite writes <input>.meta with these flags).
+        # N_particle / N_sd are per-run counts: sidecar/explicit only.
+        LAYOUT_PARAMS = {
+            'time_measure': (False, True),
+            'float_type': (np.float64, np.float128),
+        }
 
         if ('member_type' in kwargs.keys()):
             kwargs['member_type'] = kwargs['member_type']

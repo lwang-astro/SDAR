@@ -265,6 +265,18 @@ import sdar
 **All SDAR reader classes require matching keyword arguments at construction time, before `loadtxt`.**
 These determine the expected column layout and enable built-in column-count validation via `readArray`.
 
+**Preferred: concise construction from a file path.** `SDARData(path)` / `HermiteData(path)` auto-read
+with the layout kwargs recovered from the producer-written `<input>.meta` sidecar (output-meta/1,
+written by `ar` and `hermite` next to the `.par` file; carries slowdown/g_func/time_measure/float_type
+and the per-run `N_particle`/`N_sd` counts, where `N_sd` reflects the FINAL `.last` dump). Without a
+sidecar, ASCII tables fall back to column-count detection over the class's declared `LAYOUT_PARAMS`
+(see `DictNpArrayMix` in `sdar.base`). Explicit kwargs always win:
+
+```python
+data = SDARData('input.last')                       # sidecar-driven, no kwargs needed
+data = SDARData('input.last', N_particle=3)          # explicit overrides
+```
+
 ```python
 # CORRECT — kwargs at construction, then loadtxt:
 data = SDARData(N_particle=2, time_measure=True)

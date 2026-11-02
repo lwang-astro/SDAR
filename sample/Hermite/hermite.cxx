@@ -443,6 +443,31 @@ int main(int argc, char **argv){
     iop.input_par_store.writeAscii(fout);
     fclose(fout);
 
+    // output-meta/1 sidecar: tags the reader layout of the print outputs for
+    // the Python readers (sdar.HermiteData); see docs/output-meta-sidecar-plan.md
+    {
+        std::string fmeta_name = std::string(filename) + ".meta";
+        std::FILE* fmeta = std::fopen(fmeta_name.c_str(),"w");
+        if (fmeta==NULL) {
+            std::cerr<<"Error: meta file "<<fmeta_name<<" cannot be open!\n";
+            abort();
+        }
+        fprintf(fmeta, "# output-meta/1: output schema tag; see docs/output-meta-sidecar-plan.md\n");
+        fprintf(fmeta, "format = output-meta/1\n");
+        fprintf(fmeta, "producer = sdar-hermite\n");
+#ifdef USE_MPFRC
+        fprintf(fmeta, "layout.float_type = float128\n");
+#else
+        fprintf(fmeta, "layout.float_type = float64\n");
+#endif
+#ifdef SDAR_TIME_MEASURE
+        fprintf(fmeta, "layout.time_measure = true\n");
+#else
+        fprintf(fmeta, "layout.time_measure = false\n");
+#endif
+        fclose(fmeta);
+    }
+
     // interrupt file output (append mode for restart)
     std::ofstream finterrupt;
     if (iop.interrupt_detection_option.value>0) {

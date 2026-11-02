@@ -394,3 +394,19 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 **Fix**: 把界限移入 calcBlockDt2nd/4th 内部:仅当 `s0==acc0_offset_sq || s1==0.0`(准则无力度尺度)时,dt_ref 用 `max(eta_4th·r_limit/|v|, dt_min)` 替代 NUMERIC_FLOAT_MAX;调用点恢复原算法签名(vel/r_limit 作模板参数传入,兼容 PS::F64vec)。力驱动的 sub-dt_min 需求仍按策略 abort。验证:note 复现器干净(−3e-12);T3 10/10 计数器逐位不变;T1 si00 与旧版逐位相同;**T1 crossfull_r015_si07(最粗 dt 端点,458e-461e 在 LWLaptop 全崩)两族均确定性通过**——机制:粗 dt 交界后的伪轨道在关键步出现精确零加权力,458e 无限制→dt_max 跳步落上碰撞航线,门控版以 eta·r_in/|v| 尺度解析接近段。
 
 **Prevention rule**: ① 几何类 dt 界限只应填补充准则失效的退化分支,不得无条件叠加——先问"准则在该状态有没有力度尺度";② 安装二进制按 configure 族覆盖:一次 `make install` 只装当前族,跨族验证前必须逐族重装(本次 T1 non64b 首轮用了旧安装件假失败);③ 端点悬崖的 FP 敏感结论要保留"策略改动可移动悬崖位置"的开放性——语义修复需单变量对照(同机同编译器只改源码)确认。
+
+### 2026-10-31: 【存在性≠真值 + .last 描述终态】sidecar 合并只注入非默认值;N_sd 须在最终 dump 后写(后行覆盖)
+
+**Mistake**: output-meta sidecar 的首版 resolvePathInput 把 sidecar 全部声明值(含 false 默认)注入构造 kwargs,SDARData 的 `include_H_approx` 等按**键存在性**加列——显式 False 多出 8 字节列,`.last` 字节错配;且 `layout.N_sd` 在启动时写入,而 slowdown 对数在运行中变化,`.last`(终态)读取错配。
+
+**Root cause**: reader kwargs 语义不统一(存在性 vs 真值);二进制 dump 的 per-run 计数(N_sd)是运行终态量,启动时不可知。
+
+**Prevention rule**: ① 元数据合并只注入**非默认值**——默认值省略以保持"缺席"语义,通用层不依赖各 reader 的键语义;② sidecar 描述的是具体产物文件:时变量在该产物落盘后写入(解析器取后出现的同名键);③ reader 新增布局参数时应统一用真值判断(`if kwargs.get('x')`),避免存在性判断与自动合并机制相互踩踏。
+
+### 2026-11-02: int()/float() 接受 PEP 515 下划线分组——`m1_m2` 配对值 token 被静默解析成数字
+
+**Mistake**: sidecar 通用 token 解析器 `_parseMetaToken` 用裸 `int(token)`/`float(token)` 兜底判数字,PeTar `--add-mass-range 0.1_1,1_150` 写入的 `layout.add_mass_range = 0.1_1,1_150` 读回变成 `['0.1_1', 1150.0]`——`float('1_150')` 合法(PEP 515 数字分组),`'0.1_1'` 因含两个点侧失败保留字符串,混合列表绕过"全数值→数组"分支,LagrangianMultiple 构造时对 float 调 `.split('__in__')` 崩溃。
+
+**Root cause**: Python 的数字解析接受 `1_150` 这类下划线分组字面量,与"下划线分隔的配对值字符串"(`m1_m2` 质量区间、`A__in__B` 交叉群)在 token 层面无法靠 try-int/try-float 区分;且测试矩阵只用默认质量分数,从未覆盖带 `--add-mass-range`/`--add-star-type` 的 data.process 变体,该路径一年无人走通。
+
+**Prevention rule**: ① 字符串→数字的兜底解析遇到**含 `_` 的 token 一律按字符串处理**——合法数字 repr 从不含下划线(`_parseMetaToken`/`_isNumericToken` 已修);② 通用解析层凡新增"看似数字"的值域,先枚举生产者可能写入的 token 形态(配对值、区间、交叉名)再定规则;③ 功能冒烟须覆盖每个影响输出列的 CLI 参数至少一次非默认值(functional 新增 `lagr_variants`:mass-fraction/add-star-type/add-mass-range + 无 sidecar 旧读矩阵 + 缺 0.5 守卫,正是它首次抓出本 bug)。

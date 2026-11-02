@@ -48,6 +48,70 @@ def detectAsciiFile(fname, sniff_bytes=512):
         return all((32 <= ord(c) < 127) or ord(c) in (9, 10, 13) for c in chunk)
     return all((32 <= c < 127) or c in (9, 10, 13) for c in chunk)
 
+def _metaValueToken(value):
+    """ Canonical sidecar token for a declared layout-parameter value
+    (bool -> true/false, numpy scalar type -> its canonical short name,
+    list/array -> comma-joined element tokens, else str). Shared by writers
+    and readers, and by C++ producers that emit the same tokens. """
+    _type_aliases = {np.float64: 'float64', np.float128: 'float128',
+                     np.float32: 'float32', np.int64: 'int64', np.int32: 'int32'}
+    if isinstance(value, bool):
+        return 'true' if value else 'false'
+    if isinstance(value, type):
+        return _type_aliases.get(value, value.__name__)
+    if isinstance(value, (list, tuple, np.ndarray)):
+        return ','.join(_metaValueToken(v) for v in value)
+    return str(value)
+
+
+def _parseMetaToken(token):
+    """ Parse a sidecar value token: 'true'/'false' -> bool, integer ->
+    int, float -> float, comma-separated -> list (all-numeric lists become
+    numpy arrays); anything else stays a string. Inverse of
+    _metaValueToken for the generic (non-enumerable) parameters.
+    Underscore-containing tokens are NEVER numeric: Python int()/float()
+    accept PEP 515 digit grouping ('1_150' -> 1150.0), which would silently
+    corrupt paired-value strings such as mass-range 'm1_m2' bins. """
+    if token in ('true', 'false'):
+        return (token == 'true')
+    if ',' in token:
+        parts = [p.strip() for p in token.split(',')]
+        values = [_parseMetaToken(p) for p in parts]
+        if all(isinstance(v, (int, float, np.floating)) and not isinstance(v, bool) for v in values):
+            return np.array(values, dtype=np.float64)
+        return values
+    if '_' in token:
+        return token
+    try:
+        return int(token)
+    except ValueError:
+        pass
+    try:
+        return float(token)
+    except ValueError:
+        return token
+
+
+def _isNumericToken(token):
+    """ True when the token parses as a float (data row vs title line).
+    Underscore tokens are excluded: PEP 515 makes float('1_150') numeric,
+    but such tokens are paired-value strings, not numbers. """
+    if '_' in token:
+        return False
+    try:
+        float(token)
+        return True
+    except ValueError:
+        return False
+
+
+class AmbiguousSchemaError(ValueError):
+    """ The layout of a data source cannot be determined uniquely from the
+    available information (no sidecar, colliding declared combinations, or
+    no declared combination matches - e.g. data from an unsupported version).
+    Raised by the layout-detection and concise-constructor machinery. """
+
+
 class DictNpArrayMix:
     """ The basic class of data structure
         The member functions are initialized by provided keys in initial function
@@ -206,7 +270,7 @@ class DictNpArrayMix:
             keyword arguments
         """
         if (self.ncols + _offset != _dat.shape[1]) & (ncol_check):
-            raise ValueError('Reading %s: the reading data shape[1] or the number of columns (%d) mismatches the number of columns defined in the class instance (%d, column offset %d)! Check the keyword arguments of the reader against the producing data format (petar readers: interrupt_mode, external_mode, use_mpfrc, collect_sp_acc, spin_3d; outputs produced before Dec 2024 need spin_3d=False). To read a column subset on purpose, slice the input array first or pass ncol_check=False. Reader keyword arguments: %s' % (type(self).__name__, _dat.shape[1], self.ncols, _offset, self.initargs))
+            raise ValueError('Reading %s: the reading data shape[1] or the number of columns (%d) mismatches the number of columns defined in the class instance (%d, column offset %d)! Check the keyword arguments of the reader against the producing data format (the reader layout keyword arguments must match the solver configuration that produced the data). To read a column subset on purpose, slice the input array first or pass ncol_check=False. Reader keyword arguments: %s' % (type(self).__name__, _dat.shape[1], self.ncols, _offset, self.initargs))
 
         icol = _offset
         self.size = int(0)
@@ -753,9 +817,391 @@ class DictNpArrayMix:
         try:
             dat_int = np.loadtxt(fname, ndmin=2, **kwargs)
         except UnicodeDecodeError as e:
-            raise ValueError('Reading %s: loadtxt cannot decode the file as text (%s); it is likely in BINARY format (petar.data.process writes binary by default). Use fromfile() for binary files or load() for .npy files.' % (type(self).__name__, e)) from e
+            raise ValueError('Reading %s: loadtxt cannot decode the file as text (%s); it is likely in BINARY format. Use fromfile() for binary files or load() for .npy files.' % (type(self).__name__, e)) from e
         if (dat_int.size>0):
             self.readArray(dat_int, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Layout-parameter schema detection (generic, solver-neutral)
+    #
+    # Readers whose column layout (keys) depends on constructor keyword
+    # arguments declare those parameters in LAYOUT_PARAMS next to the
+    # key-building code. The methods below enumerate the declared
+    # combinations and resolve them against structural measurements of a
+    # data source (ASCII column count and/or binary record size in bytes),
+    # so schema detection needs no per-file-type maintenance: adding or
+    # changing a layout parameter only updates the declaration.
+    # ------------------------------------------------------------------
+
+    #: name -> tuple of allowed values; the FIRST value of each tuple is the
+    #: default (most plausible) one, used for the plausibility tier below.
+    LAYOUT_PARAMS = {}
+
+    #: names of non-enumerable per-run layout parameters (arrays, name
+    #: lists) carried by the sidecar but never enumerated as candidates;
+    #: values are parsed generically (bool/int/float/comma-list) and always
+    #: merged from the sidecar
+    LAYOUT_META_PARAMS = ()
+
+    @classmethod
+    def layoutCandidates(cls):
+        """ All declared layout-parameter combinations (dict generator).
+
+        Returns an empty generator when the class declares no layout
+        parameters (fixed schema). """
+        import itertools
+        names = list(cls.LAYOUT_PARAMS.keys())
+        if not names:
+            return
+        for values in itertools.product(*(cls.LAYOUT_PARAMS[name] for name in names)):
+            yield dict(zip(names, values))
+
+    @classmethod
+    def layoutTier(cls, kwargs):
+        """ Plausibility tier of a layout-parameter combination: the number of
+        parameters set to a non-default (non-first-declared) value. Lower is
+        more plausible when several combinations match a structure equally. """
+        tier = 0
+        for name, values in cls.LAYOUT_PARAMS.items():
+            if kwargs.get(name, values[0]) != values[0]:
+                tier += 1
+        return tier
+
+    @classmethod
+    def _layoutMatches(cls, ncols=None, record_size=None):
+        """ Layout-parameter combinations whose column layout matches the given
+        structural measurements: the column count `ncols` (ASCII tables) and/or
+        the binary record size in bytes `record_size` - either a single value or
+        an iterable of allowed sizes (e.g. the divisors of a headerless file).
+
+        Combinations producing the same measured layout are collapsed to one
+        representative with the lowest plausibility tier; when only `ncols` is
+        given, dtype-only differences collapse as well (an ASCII column count
+        cannot separate precisions). Returns a list of kwargs dicts, empty when
+        nothing matches.
+        """
+        representatives = {}
+        for kw in cls.layoutCandidates():
+            try:
+                obj = cls(**dict(kw))
+            except Exception:
+                continue
+            item = None
+            if (ncols is not None) and (obj.ncols != ncols):
+                continue
+            if record_size is not None:
+                item = np.dtype(obj.collectDtype()).itemsize
+                if isinstance(record_size, (set, frozenset, list, tuple)):
+                    if item not in record_size:
+                        continue
+                elif item != record_size:
+                    continue
+            signature = tuple((key, par[1] if isinstance(par, tuple) and isinstance(par[1], int) else 1)
+                              for key, par in obj.keys) + ((item,) if item is not None else ())
+            tier = cls.layoutTier(kw)
+            if (signature not in representatives) or (tier < representatives[signature][0]):
+                representatives[signature] = (tier, kw)
+        return [entry[1] for entry in representatives.values()]
+
+    @classmethod
+    def detectLayoutKwargs(cls, ncols=None, record_size=None):
+        """ Resolve the layout parameters of a data source from its structure.
+
+        Returns the unique matching kwargs combination. When several
+        combinations match, the lowest plausibility tier wins and a
+        UserWarning lists the suppressed alternatives; a same-tier collision
+        or no match raises ValueError (never a silent guess).
+        """
+        matches = cls._layoutMatches(ncols=ncols, record_size=record_size)
+        if not matches:
+            raise ValueError('%s: no declared layout-parameter combination matches the structure '
+                             '(ncols=%s, record_size=%s).' % (cls.__name__, ncols, record_size))
+        min_tier = min(cls.layoutTier(m) for m in matches)
+        best = [m for m in matches if cls.layoutTier(m) == min_tier]
+        if len(best) > 1:
+            cand = ', '.join('%s' % m for m in best)
+            raise ValueError('%s: the structure does not uniquely determine the layout parameters '
+                             '(same-plausibility candidates: %s; ncols=%s, record_size=%s).'
+                             % (cls.__name__, cand, ncols, record_size))
+        if min_tier < max(cls.layoutTier(m) for m in matches):
+            suppressed = [m for m in matches if cls.layoutTier(m) > min_tier]
+            warnings.warn('%s: layout detection resolved to the default-plausibility combination %s; '
+                          'the structure could also match %s. If the data was produced with those '
+                          'non-default parameters, pass them explicitly.'
+                          % (cls.__name__, best[0], suppressed))
+        return dict(best[0])
+
+    # ------------------------------------------------------------------
+    # Output-meta sidecar (generic) and concise path construction
+    # ------------------------------------------------------------------
+
+    #: sidecar format identifier and file suffix shared by all producers
+    #: (producers may add their own extra keys; readers ignore unknown ones)
+    META_FORMAT = 'output-meta/1'
+    META_SUFFIX = '.meta'
+
+    @classmethod
+    def findLayoutMeta(cls, path):
+        """ Locate the output-meta sidecar of a data file.
+
+        Tries <stem>.meta for successively shorter stem prefixes of the file
+        name: ``data.5.single`` -> ``data.5.meta``, ``data.meta``. Returns the
+        found path or None. """
+        import os
+        path = str(path)
+        directory = os.path.dirname(path) or '.'
+        name = os.path.basename(path)
+        if name.endswith('.npy'):
+            name = name[:-len('.npy')]
+        parts = name.split('.')
+        for n in range(len(parts), 0, -1):
+            candidate = os.path.join(directory, '.'.join(parts[:n]) + cls.META_SUFFIX)
+            if os.path.isfile(candidate):
+                return candidate
+        return None
+
+    @classmethod
+    def readLayoutMeta(cls, fname):
+        """ Parse an output-meta/1 sidecar into layout kwargs of this class.
+
+        Only parameters declared in LAYOUT_PARAMS are returned, canonicalized
+        to their declared values (token match); producer-specific keys are
+        ignored (forward compatible). Raises ValueError for a wrong format id,
+        malformed lines, or a declared parameter set to an unknown value. """
+        meta = {}
+        with open(fname) as fp:
+            for line in fp:
+                line = line.strip()
+                if (not line) or line.startswith('#') or ('=' not in line):
+                    continue
+                key, value = (part.strip() for part in line.split('=', 1))
+                meta[key] = value
+        fmt = meta.get('format', '')
+        if not fmt.startswith('output-meta/'):
+            raise ValueError('%s is not an output-meta sidecar (format = %r)' % (fname, fmt))
+        if fmt != 'output-meta/1':
+            # the version suffix exists precisely for this: a newer format
+            # revision must not be silently parsed with the v1 rules
+            warnings.warn('%s uses sidecar format %r, but this reader implements '
+                          'output-meta/1; parsing may be incomplete or wrong - '
+                          'update the sdar tools.' % (fname, fmt))
+        layout = {}
+        for name, values in cls.LAYOUT_PARAMS.items():
+            token = meta.get('layout.' + name)
+            if token is None:
+                continue
+            # boolean parameters also accept the numeric aliases 0/1 (C
+            # producers may print integers)
+            tokens = {_metaValueToken(v): v for v in values}
+            if any(isinstance(v, bool) for v in values):
+                tokens.setdefault('0', False)
+                tokens.setdefault('1', True)
+            if token in tokens:
+                layout[name] = tokens[token]
+            else:
+                raise ValueError('%s: layout.%s = %r is not among the declared values %s'
+                                 % (fname, name, token, sorted(tokens)))
+        # non-enumerable per-run layout parameters (arrays, name lists):
+        # ALWAYS list-valued - empty token -> [], single token -> one
+        # element, comma-separated -> split (all-numeric -> numpy array)
+        for name in getattr(cls, 'LAYOUT_META_PARAMS', ()):
+            token = meta.get('layout.' + name)
+            if token is None:
+                continue
+            if token == '':
+                layout[name] = []
+                continue
+            values = [_parseMetaToken(p.strip()) for p in token.split(',')]
+            if all(isinstance(v, (int, float, np.floating)) and not isinstance(v, bool)
+                   for v in values):
+                layout[name] = np.array(values, dtype=np.float64)
+            else:
+                layout[name] = values
+        # per-run count entries (e.g. layout.N_particle): not enumerable as
+        # layout parameters, but consumers accept them as ordinary kwargs
+        for key, token in meta.items():
+            if not key.startswith('layout.') or key[7:] in cls.LAYOUT_PARAMS:
+                continue
+            if token in ('true', 'false'):
+                layout[key[7:]] = (token == 'true')
+            else:
+                try:
+                    layout[key[7:]] = int(token)
+                except ValueError:
+                    pass
+        return layout
+
+    def writeLayoutMeta(self, fname, producer, version=None, **extra):
+        """ Write the output-meta/1 sidecar for this instance.
+
+        Records producer/version plus one ``layout.<param>`` entry per declared
+        LAYOUT_PARAMS parameter resolved on the instance (initargs, falling
+        back to the declared default), plus caller-supplied extra entries
+        (e.g. ``layout.N_particle = 2`` for per-run counts that cannot be
+        enumerated as layout parameters). """
+        lines = ['# output-meta/1: output schema tag',
+                 'format = %s' % self.META_FORMAT,
+                 'producer = %s' % producer]
+        if version is not None:
+            lines.append('version = %s' % version)
+        initargs = getattr(self, 'initargs', {}) or {}
+        for name, values in self.LAYOUT_PARAMS.items():
+            value = initargs.get(name, values[0])
+            lines.append('layout.%s = %s' % (name, _metaValueToken(value)))
+        for name in getattr(self, 'LAYOUT_META_PARAMS', ()):
+            if name in initargs:
+                lines.append('layout.%s = %s' % (name, _metaValueToken(initargs[name])))
+        for key, value in extra.items():
+            lines.append('%s = %s' % (key, value))
+        with open(fname, 'w') as fp:
+            fp.write('\n'.join(lines) + '\n')
+
+    def readAutoFile(self, path):
+        """ Generic auto-read dispatch used by the concise path constructor:
+        ``.npy`` -> ``load()``; ASCII text -> ``loadtxt()`` skipping a leading
+        non-numeric title line when present (SDAR ASCII outputs carry
+        printColumnTitleAscii headers); binary -> ``fromfile()`` at offset 0.
+        Subclasses whose files carry different headers override this. """
+        path = str(path)
+        if path.endswith('.npy'):
+            self.load(path)
+            return self
+        if detectAsciiFile(path):
+            with open(path) as fp:
+                first = fp.readline().split()
+            self.loadtxt(path, skiprows=1 if (first and not _isNumericToken(first[0])) else 0)
+            return self
+        self.fromfile(path)
+        return self
+
+    @classmethod
+    def resolvePathInput(cls, _dat, kwargs):
+        """ Constructor hook: accept a file path in place of the data array.
+
+        Layout kwargs are recovered sidecar-first (findLayoutMeta +
+        readLayoutMeta; explicit kwargs win; only non-default declared values
+        and per-run count entries are merged, preserving absence semantics).
+        Without a sidecar, ASCII tables fall back to detectLayoutKwargs on the
+        first numeric row's column count; a detection failure is passed to
+        _onLayoutDetectionFailure (default: warn and keep the given kwargs).
+        Binary files without a sidecar keep the given kwargs - subclasses
+        override with format-specific structure sniffing where possible.
+
+        The constructor keyword ``meta`` is consumed here and never reaches
+        the reader: False/"none" disables the sidecar, a string is an explicit
+        sidecar path (for files copied away from their run directory), a dict
+        is ready layout kwargs (no detection, no warnings).
+
+        Returns (dat_or_None, kwargs, path_or_None); the caller reads the path
+        via readAutoFile after construction.
+        """
+        import os
+        if not isinstance(_dat, (str, bytes, os.PathLike)):
+            return _dat, kwargs, None
+        path = str(_dat)
+        if not os.path.isfile(path):
+            return _dat, kwargs, None
+
+        meta_arg = kwargs.pop('meta', 'auto')
+        if isinstance(meta_arg, dict):
+            for key, value in meta_arg.items():
+                kwargs.setdefault(key, value)
+            return None, kwargs, path
+
+        detected = None
+        if (meta_arg is not False) and (meta_arg != 'none'):
+            if (meta_arg is not None) and (meta_arg != 'auto'):
+                meta_file = str(meta_arg)
+                if not os.path.isfile(meta_file):
+                    raise ValueError('meta sidecar not found: %s' % meta_file)
+            else:
+                meta_file = cls.findLayoutMeta(path)
+            if meta_file is not None:
+                try:
+                    layout = cls.readLayoutMeta(meta_file)
+                except ValueError:
+                    # an unreadable sidecar (unknown format id / corrupt lines)
+                    # is not fatal for the auto walk: fall through to structure
+                    # detection below
+                    layout = {}
+                if layout:
+                    detected = {name: value for name, value in layout.items()
+                                if name in getattr(cls, 'LAYOUT_META_PARAMS', ())
+                                or cls.LAYOUT_PARAMS.get(name) is None
+                                or value != cls.LAYOUT_PARAMS[name][0]}
+                    # per-run layout parameters absent from the sidecar fall
+                    # back to defaults: warn even when every enumerable value
+                    # equals its default (detected empty), because a same-shape
+                    # default (e.g. an equally long mass-fraction array) would
+                    # read successfully but MISLABEL the data
+                    missing_meta = [n for n in getattr(cls, 'LAYOUT_META_PARAMS', ())
+                                    if (n not in layout) and (n not in kwargs)]
+                    if missing_meta:
+                        warnings.warn('%s: the sidecar %s does not carry the per-run layout '
+                                      'parameter(s) %s; using defaults. If the producing run used '
+                                      'non-default values, pass them explicitly - same-shaped values '
+                                      'read successfully but mislabel the data.'
+                                      % (cls.__name__, meta_file, ', '.join(missing_meta)))
+                    if detected:
+                        for name, value in detected.items():
+                            kwargs.setdefault(name, value)
+                        return None, kwargs, path
+                # a layout-empty sidecar (producer dialect without layout.*
+                # keys) likewise falls through to structure detection
+
+            if meta_file is None:
+                # no sidecar found at all: per-run layout parameters fall back
+                # to defaults with no evidence
+                missing_meta = [n for n in getattr(cls, 'LAYOUT_META_PARAMS', ())
+                                if n not in kwargs]
+                if missing_meta:
+                    warnings.warn('%s: no sidecar found next to %s; the per-run layout '
+                                  'parameter(s) %s use defaults. If the producing run used '
+                                  'non-default values, pass them explicitly - same-shaped '
+                                  'values read successfully but mislabel the data.'
+                                  % (cls.__name__, path, ', '.join(missing_meta)))
+
+        if cls.LAYOUT_PARAMS and detectAsciiFile(path):
+            with open(path) as fp:
+                for line in fp:
+                    items = line.split()
+                    if items and all(_isNumericToken(t) for t in items):
+                        try:
+                            for name, value in cls.detectLayoutKwargs(ncols=len(items)).items():
+                                kwargs.setdefault(name, value)
+                        except ValueError as error:
+                            cls._onLayoutDetectionFailure(path, kwargs, error)
+                        break
+        return None, kwargs, path
+
+    @classmethod
+    def _onLayoutDetectionFailure(cls, path, kwargs, error):
+        """ Hook called when structure detection fails on a path given to the
+        concise constructor. Default: warn and construct with the given
+        kwargs (the read then surfaces the precise error if the layout is
+        wrong). Subclasses override for stricter policies (e.g. raising when
+        a silent misparse is possible). """
+        warnings.warn('Cannot auto-detect the layout parameters of %s (%s); constructing with '
+                      'the given/default keyword arguments. Pass layout keyword arguments '
+                      'explicitly if the read fails.' % (path, error))
+        return kwargs
+
+    @classmethod
+    def autoFillKwargs(cls, sample_path, kwargs=None, verbose=True, label=None):
+        """ Fill missing layout kwargs of a CLI tool from a sample data file.
+
+        Thin wrapper around resolvePathInput (detection without reading);
+        keys already present (explicitly given) are never overridden.
+        Returns the updated kwargs dict. """
+        kwargs = {} if kwargs is None else kwargs
+        before = set(kwargs.keys())
+        cls.resolvePathInput(sample_path, kwargs)
+        if verbose:
+            filled = [k for k in kwargs if k not in before]
+            if filled:
+                print('[%s] output schema auto-detected: %s'
+                      % (label or cls.__name__, ', '.join('%s=%s' % (k, kwargs[k]) for k in filled)))
+        return kwargs
 
     def collectDtype(self):
         """ Collect dtype from keys iteratively for reading BINARY format
@@ -905,7 +1351,7 @@ class DictNpArrayMix:
                 itemsize = dt.itemsize
                 remaining = data_nbytes % itemsize
                 if (remaining != 0):
-                    msg = 'Reading %s: binary file size (%d bytes after offset) is not aligned with dtype itemsize (%d bytes), remaining (%d bytes). The dtype definition mismatches the data format: check the reader keyword arguments against the producing solver (petar readers: interrupt_mode, external_mode, use_mpfrc, spin_3d; outputs produced before Dec 2024 need spin_3d=False); or the file is truncated. To read the complete records of a padded/truncated file on purpose, pass strict_mismatch=False. Reader keyword arguments: %s' % (type(self).__name__, data_nbytes, itemsize, remaining, self.initargs)
+                    msg = 'Reading %s: binary file size (%d bytes after offset) is not aligned with dtype itemsize (%d bytes), remaining (%d bytes). The dtype definition mismatches the data format: check the reader keyword arguments against the producing solver; or the file is truncated. To read the complete records of a padded/truncated file on purpose, pass strict_mismatch=False. Reader keyword arguments: %s' % (type(self).__name__, data_nbytes, itemsize, remaining, self.initargs)
                     if strict_mismatch:
                         raise ValueError(msg)
                     warnings.warn(msg)
@@ -1023,3 +1469,23 @@ def join(*_dat):
     new_dat.size = np.sum(tuple(map(lambda x:x.size, _dat)))
     return new_dat
 
+def enablePathInit(cls):
+    """ Class decorator: accept a data file path as the first constructor
+    argument (``Reader(path)``), auto-resolving the layout parameters
+    (sidecar first, declared-value structure detection as fallback; explicit
+    keyword arguments always win) and auto-reading the file with the generic
+    format dispatch ``readAutoFile``. Works for any DictNpArrayMix subclass
+    whose first positional argument is the data slot; combine with
+    LAYOUT_PARAMS declarations so the layout is recovered automatically. """
+    import functools
+    orig_init = cls.__init__
+
+    @functools.wraps(orig_init)
+    def __init__(self, _dat=None, *args, **kwargs):
+        _dat, kwargs, autopath = cls.resolvePathInput(_dat, kwargs)
+        orig_init(self, _dat, *args, **kwargs)
+        if autopath is not None:
+            self.readAutoFile(autopath)
+
+    cls.__init__ = __init__
+    return cls
