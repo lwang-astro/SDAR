@@ -2793,10 +2793,28 @@ namespace H4{
                         // this can be by adding m_cm(new) * v_cm(new;rest) \dot v_cm(old;origin)
                         Float dvbin[3] = {vbin[0] - vbin_bk[0], vbin[1] - vbin_bk[1], vbin[2] - vbin_bk[2]};
                         de_kin += bink.mass*(dvbin[0]*vcm[0]+dvbin[1]*vcm[1]+dvbin[2]*vcm[2]);
+                        // quadratic completion of the c.m. kinetic-energy change:
+                        // exact form is 0.5*dm*|V|^2 + M_new*(dvbin.V) + 0.5*M_new*|dvbin|^2;
+                        // the two linear terms above suffice for wind mass loss (dvbin ~ 0)
+                        // but a natal kick has |dvbin| ~ v_kick, making the missing term of
+                        // the kick-energy scale (0.5*m_ns*v_kick^2): without it the kick
+                        // energy enters the measured energy but never the reference
+                        // (one-off Error_PP jump, 2026-11-03 reproducer petar_estep_1863e)
+                        Float de_kin_quad = 0.5*bink.mass*(dvbin[0]*dvbin[0]+dvbin[1]*dvbin[1]+dvbin[2]*dvbin[2]);
+                        de_kin += de_kin_quad;
                         energy_.de_cum += de_kin;
                         energy_.de_binary_interrupt += de_kin;
-                        energy_sd_.de_cum += de_kin;
-                        energy_sd_.de_binary_interrupt += de_kin;
+                        // SD gauge: for a change interrupt the AR-side de_sd credit already
+                        // books the same c.m. recoil (root-CM kinetic term in ekin_sd_), so
+                        // adding the quadratic here double-counts it (measured residual
+                        // -0.5*M*|v_root|^2, wide0.9 reproducer 2026-11-03); the merge/destroy
+                        // branch zeroes the AR SD reference and discards that credit, so only
+                        // there must the Hermite side book the recoil itself
+                        Float de_kin_sd = (interrupt_binary.status==AR::InterruptStatus::merge
+                                           || interrupt_binary.status==AR::InterruptStatus::destroy)
+                                          ? de_kin : (de_kin - de_kin_quad);
+                        energy_sd_.de_cum += de_kin_sd;
+                        energy_sd_.de_binary_interrupt += de_kin_sd;
 
                         // back up vcm for later on perturbation kinetic energy correction
                         vbin_bk[0] = vbin[0];

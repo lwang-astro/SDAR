@@ -259,6 +259,14 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: （a）新增/修改树走查时，grep 兄弟走查的守卫集（零质量、semi 符号、r_sep 退化）并对齐；（b）验证矩阵必须包含“≥3 成员组内并合”状态，2 体组并合不覆盖 `processOuterNode`；（c）语义陷阱：节点因子 G·m1·m2/r 在零质量时为 0，必须**跳过**而非乘入——乘零会把乘积形式 gt_kick_inv_ 整体归零。
 
+### 2026-11-03: 冲量式速度突变的中断记账必须精确到二次项——natal kick 的 ½m·v_kick² 漏账造成 PeTar Error_PP 一次性跳变 1e3–1e5
+
+**Mistake**: BSE 双星 SN（质量损失 + natal kick 368–498 km/s）后，PeTar `Error_PP_cum` 出现一次性 +1e3~1e5 跳变（用户 55 个 run 中 19 个，前 45 Myr 内）。曾被怀疑为 `-s` 步长分辨率问题，但减半 `-s` 不收敛（wide0.9 case 在 1/1024 仍跳 +8.2e4），跳变大小混沌不可复现——与截断误差的行为不符。
+
+**Root cause**: interrupt 的 c.m. 动能记账（`hermite_integrator.h` 与 PeTar `hard.hpp` 两处 `de_kin`）对 Δv 线性化（½·dm·|V|² + M·(Δv·V)），为恒星风（Δv≈0）设计；natal kick 时 |Δv|~v_kick（377–510 pc/Myr），缺失的二次项 ½·M·|Δv|² 为 kick 动能量级（0.5·m_ns·v_kick²）。实测能量（cluster 系全员速度）含它而参考永不含 → 跳变与 kick 动能精确相符（插桩复现：+145,183 vs ½m·v²=145,175）。SD 规范因 `calcEKin` 把中断后 root-CM 动能计入 `ekin_sd_`（仅 SD 侧）而恰好记账，故部分事件呈两规范 ±等值反号指纹。修复=两处 `de_kin` 补二次项；merge 与 change 两变体 `Error_PP` 均归零（reproducer: /home/lwang/localdata/debug/petar_estep_1863e，2026-11-03）。
+
+**Prevention rule**: （a）任何冲量式 modify（natal kick、瞬时并合反冲）进入能量参考时，credit 必须用精确式 ½·M_new·|V_new|²−½·M_old·|V_old|²，禁止对 Δv 线性化；（b）新冲量事件上线时用"跳变≈½·m·v²"指纹做回归断言；（c）SD 规范二次项必须按 interrupt 分支门控：change 分支的 AR 侧 `de_sd` 已记同一反冲（`ekin_sd_` 的 root-CM 项），Hermite 层再加会恰好重复记账（wide0.9 实测残余 −14,111 = `ekin_sd_new − ekin_new` = ½·M·|v_root|²）；merge/destroy 分支因 AR 侧 SD 参考被清零而丢弃该 credit，必须由 Hermite 层补——故 SD 侧仅 merge/destroy 记二次项（物理侧两分支都记）。遗留：change+κ>1 状态修复前后 SD 残余不变（用户 case 1 的 −7.8e4 类，κ 加权不一致），另行跟进。
+
 ---
 
 ## Documentation & Units
