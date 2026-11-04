@@ -1637,6 +1637,10 @@ namespace H4{
                 group_new.info.vcm_record[0] = bin.vel[0];
                 group_new.info.vcm_record[1] = bin.vel[1];
                 group_new.info.vcm_record[2] = bin.vel[2];
+                // slot reuse (suppressed-group mask list) bypasses the constructor
+                // and clear(); a reused slot must not inherit a stale pending credit
+                // (same shape as the Neighbor::r_min_mass lesson, 2026-11-03)
+                group_new.info.sd_kick_credit_pending = 0.0;
 
 #ifdef ADJUST_GROUP_DEBUG
                 std::cerr<<"Add new group, index: "<<group_index[i]<<" Member_index: ";
@@ -2813,6 +2817,23 @@ namespace H4{
                         Float de_kin_sd = (interrupt_binary.status==AR::InterruptStatus::merge
                                            || interrupt_binary.status==AR::InterruptStatus::destroy)
                                           ? de_kin : (de_kin - de_kin_quad);
+                        // (2026-11-03, sd-gauge kick weighting) on the change branch the AR-side
+                        // de_sd credit at the interrupt books the post-kick root-CM kinetic
+                        // (0.5*M_new*|v_root|^2, unweighted) into de_sd_change_cum_, but the
+                        // measured ekin_sd_ drops that term at the first per-step rescale after
+                        // the frame re-center; record it here so accumDESlowDownChange can
+                        // subtract the unconsumed credit once when the group SD change is
+                        // accumulated (measured convention). merge/destroy zero the AR SD
+                        // reference and unwind the credit themselves - nothing to record.
+                        if (interrupt_binary.status==AR::InterruptStatus::change)
+                            groups[k].info.sd_kick_credit_pending += 0.5*bink.mass*(dvbin[0]*dvbin[0]
+                                                                                 + dvbin[1]*dvbin[1]
+                                                                                 + dvbin[2]*dvbin[2]);
+                        else
+                            // merge/destroy: the AR SD-reference zeroing unwinds the
+                            // event credit itself (de_sd_change_cum_ -= etot_sd_ref_),
+                            // so any recorded pending must not be subtracted later
+                            groups[k].info.sd_kick_credit_pending = 0.0;
                         energy_sd_.de_cum += de_kin_sd;
                         energy_sd_.de_binary_interrupt += de_kin_sd;
 
@@ -3249,6 +3270,11 @@ namespace H4{
          */
         void accumDESlowDownChangeBreakGroup(const int _igroup) {
             auto& groupi = groups[_igroup];
+            // (2026-11-03, sd-gauge kick weighting) the break accounting below consumes
+            // the group's de_sd_change_cum_ as-is (including any unconsumed root-CM
+            // credit) and compensates it through the shutdown term (etot - etot_sd);
+            // drop the pending here WITHOUT subtracting to preserve that behavior
+            groupi.info.sd_kick_credit_pending = 0.0;
             Float de_binary_interrupt  = groupi.getDEChangeBinaryInterrupt();
             energy_.de_binary_interrupt += de_binary_interrupt;
             energy_.de_cum += de_binary_interrupt;
@@ -3334,10 +3360,16 @@ namespace H4{
                 gi.resetDEChangeBinaryInterrupt();
 
                 // slowdown energy
-                energy_sd_.de_cum += gi.getDESlowDownChangeCum();
+                // (2026-11-03, sd-gauge kick weighting) remove the unconsumed root-CM
+                // credit recorded at a change-branch interrupt: the measured ekin_sd_
+                // does not carry it (dropped by the first per-step rescale), so the
+                // Hermite SD reference must not either; one subtraction per recorded
+                // credit, then clear (the group may persist and accumulate anew)
+                energy_sd_.de_cum += gi.getDESlowDownChangeCum() - gi.info.sd_kick_credit_pending;
+                energy_sd_.de_binary_interrupt += gi.getDESlowDownChangeBinaryInterrupt() - gi.info.sd_kick_credit_pending;
+                gi.info.sd_kick_credit_pending = 0.0;
                 gi.resetDESlowDownChangeCum();
                 // slowdown interrupt energy
-                energy_sd_.de_binary_interrupt += gi.getDESlowDownChangeBinaryInterrupt();
                 gi.resetDESlowDownChangeBinaryInterrupt();
             } 
         }

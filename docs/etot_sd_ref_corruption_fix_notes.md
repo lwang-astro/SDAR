@@ -4,7 +4,10 @@ Status: **reference note** — investigation record (2026-10-19→22), the
 implemented fix mechanism, and its validation. All follow-up items were
 closed 2026-10-22..25 (records: §Open-item dispositions, §LogH-path
 mirror, and the sibling notes below); the follow-up plan file was
-distilled and deleted 2026-10-25 — this note is the record. Opened
+distilled and deleted 2026-10-25 — this note is the record. The
+2026-11-03 §"SD-gauge weighting of impulsive natal-kick energy" section
+below likewise absorbed its plan (`sd-gauge-impulsive-kick-weighting-plan.md`,
+distilled and deleted 2026-11-03 — this note is the record). Opened
 2026-10-20 from the
 PeTar restart-grind investigation (parent archived 2026-10-22: the PeTar
 plan was distilled and deleted; record: this note + PeTar lessons-learned
@@ -484,6 +487,143 @@ route through `kickEtot` at all.
 
 Exposure scope unchanged: PeTar hard is TTL; this path serves SDAR
 standalone LogH+slowdown builds only.
+
+## SD-gauge weighting of impulsive natal-kick energy at change-branch interrupts (2026-11-03)
+
+Status: reference record for the diagnostic-only residual left by the
+2026-11-03 natal-kick quadratic fix (SDAR `b60ca81` / PeTar `7400983`);
+mechanism instrumented and confirmed 2026-11-03 (plan
+`sd-gauge-impulsive-kick-weighting-plan.md`, items 1–3), fix implemented
+same day. The physical gauge (`Error_PP`) is untouched and stays exact.
+
+### Symptom (oracle)
+
+BSE natal kick on a hard binary that (i) stays bound (slowdown active,
+κ >> 1) and (ii) is integrated as a group inside an H4 cluster, on the
+**change** interrupt branch: one-off `Error_SD` step of order the kick
+c.m. kinetic while `Error_PP` stays O(1). Oracle (instrumented, archived):
+`/home/lwang/localdata/debug/petar_estep_1863e/wide0.9-s22/path_test/` —
+restart from `data.13` (t=38.0), event t=38.0752, κ 66063 → 1420668,
+`Error_SD = −76919.37` with `Error_PP = −0.038`. Requires the H4 path:
+the same event realized through the isolated-binary `sym_int` path
+(PeTar `hard.hpp`) is clean even at κ >> 1 (mdsfreq seed scan, 13
+realizations, 2 persisting κ > 1: `.../mdsfreq-s22/scan/s4`, `s13`), and
+the κ = 1 / disrupted variants are clean on both paths (group break
+accounting unwinds the credit).
+
+### Mechanism (instrumented decomposition, not the κ-weighting hypothesis)
+
+At the change interrupt `syncTreeSlowDownAndDs(_is_interrupt=true)` with
+`need_force_sync`: `calcEKin()` rebuilds `ekin_sd_ = κ_post⁻¹·E_int +
+0.5·M·|v_root|²` (root-CM term unweighted by design — "cm velocity may
+not be zero after interruption"), and the SD credit books
+`de_sd = (κ_post⁻¹·E_int,post + 0.5·M·|v_root|²) − κ_pre⁻¹·E_int,pre`
+into **both** `etot_sd_ref_` (AR-internal controller — unchanged by the
+fix) and `de_sd_change_cum_` (diagnostic consumed by the Hermite SD
+reference). Measured instance: de_sd = +76919.40 ≈ 0.5·M·|v_root|² in
+full; the κ-weighted inner part contributes ~0.1 — the original
+κ_pre/κ_post weighting hypothesis is disproven (both sides weight the
+inner part identically; at κ ~ 1e6 it is negligible either way).
+
+The Hermite-side branch gate (484e) books only the linear c.m. terms
+(`de_kin − de_kin_quad` = 10.79), which together with the AR root-CM
+credit equals the full quadratic-inclusive c.m. kinetic change —
+consistent **at the event**: the measured SD energy momentarily carries
+the recoil twice (member c.m. kinetic at cluster level + the root-CM
+term inside `ekin_sd_`).
+
+The leak: at the first AR kick step after the interrupt the per-step
+rescale `ekin_sd_ = ekin_*kappa_inv` **silently drops the root-CM term**
+from the measured side (no booking anywhere — it is not part of
+`ekin_`), and the two-body TTL path likewise resets
+`etot_sd_ref_ = etot_ref_*kappa_inv` (controller side, no diagnostic
+booking). The measured `ekin_sd_` at the first post-event
+`calcEnergySlowDown` is pure κ⁻¹·E_int (= 0.0708 in the oracle) while
+the group's `de_sd_change_cum_` still holds the +76919 credit →
+`Error_SD = −(root-CM kinetic)` exactly (−76919.37 observed vs −76919.39
+credit). The credit and the measurement use weight 1 vs weight 0 for
+the impulsive c.m. part; this is the "kappa weighting" residual, rooted
+in the root-CM transient, not in κ.
+
+### Fix (credit-side, diagnostic-only)
+
+Convention: the impulsive c.m. kinetic enters the Hermite SD reference
+with **weight 0** — mirroring the measured side, which never retains it
+(the root-CM term in `ekin_sd_` is a transient bridge for the AR-internal
+gauge only). Implemented in the Hermite diagnostic layer:
+
+- `H4::ARInformation::sd_kick_credit_pending` records the unconsumed
+  credit `0.5·M_new·|dvbin|²` at each change-branch interrupt (+=; the
+  AR credit's ekin_sd_pre carries no root term in all observed
+  multi-event windows — verified s12: second event's ekin_sd_pre =
+  κ⁻¹·E_int).
+- `accumDESlowDownChange()` subtracts the pending once when the group's
+  `de_sd_change_cum_` is accumulated into `energy_sd_.de_cum` (both the
+  cumulative and the interrupt-tagged column), then clears it.
+- merge/destroy interrupts and `accumDESlowDownChangeBreakGroup` clear
+  the pending **without** subtracting: the AR SD-reference zeroing and
+  the break shutdown term already unwind the credit there (today's
+  behavior preserved bit-for-bit; the κ=1/disrupt and change→merge
+  families were clean pre-fix and must stay clean).
+- `sym_int` path untouched (never enters H4 accounting).
+- Controller untouched: `etot_sd_ref_`, H gauge, S-criterion and ds
+  evolution behave exactly as before (the AR-internal reference keeps
+  the transient +root bias until its per-step reset, as it always did);
+  step counts on the oracle scenario agree to ~1e-4 relative (chaotic
+  micro-divergence from the struct-layout change only).
+
+### Validation
+
+- Oracle realization reproduced exactly (de_kin_quad = 76919.38764
+  identical): `Error_SD` −76919.37 → +0.017, `Error_PP` −0.026; the
+  consumption print confirms pending = 76919.39 subtracted at the first
+  accumulation after the event.
+- Realization batch on the oracle scenario, fixed binary, 10 reruns
+  (PeTar BSE kick draws are run-to-run nondeterministic under OMP —
+  per-thread RNG interleaving; each rerun is a fresh draw): 6 realized
+  the persisting κ = 1.42e6 state (pending 76919.39 consumed each time),
+  4 the κ = 1 disrupted state — all 10 clean on both gauges
+  (|Error| ≤ 0.046).
+- Branch-coverage scans (2026-11-04, no-threshold interrupt trace,
+  temporary): the change-branch pending record→consume cycle executed
+  at wind/type-change scale on ~250k H4 interrupts per 0.6-Myr window
+  (wide0.9) and >566k by t=6.5 (mdsfreq), energies clean throughout;
+  the merge/destroy else-branch (pending clear, no subtraction)
+  executed on the H4 path via a merger-mode collision triple
+  (`--detect-interrupt 1`, peri < R1+R2 pair inside a 3-member cluster,
+  `/home/lwang/localdata/debug/sd_fix_merger_scan/r3/`) with final
+  energy error 2e-12 (machine precision) and N 3→2. The one
+  combination still never realized in any run — a kick/wind-scale
+  pending (>0) followed by a merge on the same H4 group — is covered
+  by arithmetic identity only: the clear at merge/destroy assigns
+  zero and subtracts nothing, numerically identical to pre-fix there.
+  Caution when parsing multi-threaded interrupt traces: interleaved
+  cerr fragments produce false `status=2` matches from scientific
+  notation (e.g. `2.49e-12`); count with a trailing-delimiter regex.
+- Full reproducer windows on the fixed binary: mdsfreq 5→10 Myr —
+  exit 0, final Error_PP_cum 2.81 / Error_SD_cum 2.94 (sym_int
+  realization, 0 H4 consumptions); wide0.9 35→40 Myr — exit 0, final
+  0.271 / −0.024 including one live H4-path kick event consumed by the
+  fix. No kick-scale steps anywhere.
+- SD controller unchanged: the fix touches only the H4-level diagnostic
+  accumulation; `data.prof.rank.0` step counts on the oracle scenario
+  agree to ~1e-4 relative (chaotic micro-divergence from the struct
+  layout change, not controller behavior).
+- SDAR samples: `sample/test`, `sample/AR` build; `sample/Hermite`
+  (double) builds and runs the triple case to t=1 — the fix is dead
+  code without BSE kicks (pending ≡ 0, arithmetic unchanged). The
+  `hermite.mpfrc` variant fails to build on pre-existing unqualified
+  `sqrt` calls (untouched lines; last successful build 2026-09-28).
+- PeTar functional smoke `bse-galpy` on the clean installed fixed
+  binary: all checks pass.
+
+Investigation tooling note: the diagnostic prints used for the
+instrumented decomposition were compile-time gated (`-DSN_KICK_DEBUG`),
+threshold-gated (|de| > 1000 / |dv| > 10 so only kick-scale events print),
+covering the kick application, the AR physical and SD credits, the H4
+branch gate, the measured SD swap, and the hard-level c.m. accounting;
+removed after the investigation (pattern reusable for the next
+impulsive-event gauge audit).
 
 ## Cross-references
 

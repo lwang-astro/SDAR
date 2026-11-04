@@ -40,8 +40,17 @@ namespace H4{
         COMM::List<int> particle_index; // particle index in original array (Hermite particles)
         Float vcm_record[3];  // record the last group c.m. velocity before the energy correction after interruption. This is used to get correct kinetic energy corretion for perturbation in hermite_manager.calcEnergy
         Float epert_record; // record the last group perturbation energy before the energy correction after interruption. This is used to get correct kinetic energy corretion for perturbation in hermite_manager.calcEnergy
+        // (2026-11-03, sd-gauge kick weighting) unconsumed c.m.-kinetic credit that the
+        // AR-side interrupt de_sd booked into de_sd_change_cum_ (the unweighted root-CM
+        // term calcEKin adds to ekin_sd_ at a change interrupt) while the measured SD
+        // energy drops that term at the first per-step rescale (ekin_sd_ = ekin_*kappa_inv)
+        // after the group frame re-center; subtracted once when the group's SD change is
+        // accumulated into the Hermite SD reference (accumDESlowDownChange), cleared at
+        // merge/destroy interrupts and group breaks where the existing accounting already
+        // unwinds it. Diagnostic-only: etot_sd_ref_ and the AR time transformation are untouched.
+        Float sd_kick_credit_pending;
 
-        ARInformation(): ARInfoBase(), dt_limit(NUMERIC_FLOAT_MAX), particle_index(), vcm_record{0,0,0}, epert_record(0.0)  {}
+        ARInformation(): ARInfoBase(), dt_limit(NUMERIC_FLOAT_MAX), particle_index(), vcm_record{0,0,0}, epert_record(0.0), sd_kick_credit_pending(0.0)  {}
 
         //! check whether parameters values are correct
         /*! \return true: all correct
@@ -83,6 +92,7 @@ namespace H4{
             dt_limit = NUMERIC_FLOAT_MAX;
             particle_index.clear();
             vcm_record[0] = vcm_record[1] =vcm_record[2] = 0.0;
+            sd_kick_credit_pending = 0.0;
         }
 
 
