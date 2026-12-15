@@ -275,6 +275,30 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: （a）kick 类随机事件的跨二进制比较不能做 bit 级 A/B——用"实现族"验证：批量重跑收集 (κ_post, 路径, 残余) 三元组，按状态分类断言（κ>1 persisting / κ=1 / change→merge 各族全干净才算过）；（b）oracle 狩猎最便宜的路径 = 从事件前最近 snapshot 重启（~3 min/run）+ 逐 run 微扰 `.randseeds`（每次扰动给出新 kick 实现），比全窗口扫描快一个量级；（c）`Error_SD` 类 bug 的实现空间要按**记账路径**分层采样（H4 簇内组 vs 孤立双星 sym_int），不只按 κ——本次 bug 只活在 H4 路径 + κ>1 + 不 break 的交集里，单扫 κ 会漏；（d）header-only 库对翻译单元的**任何**改动（哪怕只加一个算术惰性的成员）都会经 codegen/对齐改变浮点结合顺序，诊断列在 1e-3~1e-7 量级混沌发散（主能量列仍 14 位一致；实测 triple case：哑成员对照组与 pre/post-fix 两两互差同量级 1.1e-3/6.0e-3/7.2e-3）——"旧 run 与新二进制 bit 一致"不存在；归因"差异来自逻辑还是布局"必须用哑成员对照组（同尺寸成员、pre-fix 代码），不能只做两边 diff；（e）merger/dsm 模式测试必须显式传 `--detect-interrupt 1`（默认 0，中断检查整体静默关闭——表现为"碰撞不并合、无任何中断记录"，极易误判为代码缺陷）；（f）多线程下 cerr 插桩交错会把科学计数法片段误配成状态码（`status=2.49e-12`），统计状态必须带尾随分隔符的正则，否则得出假阳性的"覆盖已闭合"。
 
+### 2026-11-06: 【运行时开关的入口覆盖与触发证据】同一积分器有多条驱动入口——挂点必须覆盖实际模式，“结果不变”先怀疑没触发
+
+**Mistake**: ecc-auto-step 守门（当时名 peri-guard；`docs/ecc-auto-step_notes.md`）第一版只挂在
+`integrateToTime`（`-m full`）里，而 AR 论文运行默认 `-m base` 在 `sample/AR/ar.cxx`
+直接调 `integrateOneStep`——守门从未触发；重跑结果与未启用完全相同，若直接下结论
+就是“守门无效=机制不在近心点”的假归因（靠诊断计数才发现 0 次触发）。同日第二坑：
+门控走廊用 r<rfac·q 时，在 rfactor(1−e)≳2（如 e=0.999+rfac=1e4）走廊覆盖**整条**
+轨道，代价 4.8×；换成 e 无关的偏近点角相位门（cosE>cos dE）才正确。
+
+**Root cause**: 同一积分器存在多条 per-step 驱动入口（`integrateToTime` 与 sample
+工具 base/orbit 步循环），新增 per-step 逻辑只覆盖其一；“结果与未启用相同”有三种
+解释（没触发/触发了但无效/被抵消），不做触发计数无法区分；半径类门控的走廊宽度
+在 E 中为 2√(2R(1−e))，随 e 衰减发散，而注入区宽度在 E 中近似固定（~0.1–0.2 rad）。
+
+**Prevention rule**: ① 给 AR 加**方法专用**的 per-step 机制时，**每条驱动入口**（`integrateToTime`
+与 sample 工具 base/orbit 步循环）都要写同一个资格选择（构建宏 `#ifdef` + 武装 +
+`g_func_on` + landing/截断），**默认分支永远是 `integrateOneStep`**，专用函数只在资格成立时
+被进入——不要把它做成所有方法的必经包装函数（2026-12-15 作者纠正：本条首版写的“统一走
+包装函数”把 `integrateOneStep` 整体包进了 `integrateOneStepEccAutoStep`，LogH/BLogH 也
+要绕一圈，可读性反而更差）；② 首次
+验证必须先证“真的触发”（编译期诊断计数如 AR_ECC_AUTO_STEP_DIAG，或要求结果随参数必
+变），再下机制结论；③ 半径类门控（r<k·q）先算走廊宽度随 e 的标度，R(1−e)≳2 即
+全轨道被门控——需要 e 无关门时用相位门（cosE>cos dE，走廊固定 2dE/2π）。
+
 ---
 
 ## Documentation & Units

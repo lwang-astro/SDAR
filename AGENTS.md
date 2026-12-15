@@ -89,3 +89,4 @@ Routing (same rule as PeTar): **lessons-learned is the default** — anything wi
 - `docs/hierarchical_blogh_impl_notes.md` — implementation reference: current-code BLogH/g-func mechanism, Scheme G, retained limitations
 - `docs/hierarchical_blogh_theory_notes.md` — theory reference + development history (§5.7 executed 2026-09-12, commit `9b40e8e`)
 - `docs/legacy_group_criteria_notes.md` — legacy group form/break criteria reference (scheme removed 2026-10-01; kept for comparing old runs)
+- `docs/ecc-auto-step_notes.md` — implementation reference: ecc-auto-step (the “e-auto-adjusted step”), BTLogH-only pericenter step subdivision of the AR integrator (runtime options, default off; mechanism, design decisions, measured behavior, retained limitations)

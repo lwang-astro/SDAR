@@ -59,6 +59,11 @@ public:
 #ifdef AR_G_FUNC
     COMM::IOParams<int>     g_func_option;
 #endif
+#ifdef AR_ECC_AUTO_STEP
+    COMM::IOParams<int>     ecc_auto_step;
+    COMM::IOParams<double>  ecc_auto_step_e;
+    COMM::IOParams<double>  ecc_auto_step_de;
+#endif
     COMM::IOParams<std::string> filename_par;
     COMM::IOParams<std::string> filename_out;
     COMM::IOParams<std::string> integration_mode;
@@ -105,6 +110,11 @@ public:
 #endif
         , g_func_option      (input_par_store, 1,                  "g-func",          "time transformation (g) function mode;  0: standard LogH - sum of all pair potentials;  1: " AR_G_FUNC_METHOD_NAME AR_G_FUNC_AUTO_DESC)
 #endif
+#ifdef AR_ECC_AUTO_STEP
+        , ecc_auto_step       (input_par_store, 0,                  "ecc-auto-step",   "ecc-auto-step (BTLogH only): subdivision factor for steps whose span meets a leaf pericenter corridor;  0: off","requires --g-func 1 (BTLogH)")
+        , ecc_auto_step_e     (input_par_store, 0.99,               "ecc-auto-step-e", "ecc-auto-step eccentricity threshold","arm above this leaf eccentricity")
+        , ecc_auto_step_de    (input_par_store, 0.3,                "ecc-auto-step-de","ecc-auto-step corridor half-width","in eccentric anomaly (radians)")
+#endif
         , filename_par        (input_par_store, "",                 "p",               "filename to load manager parameters","input name")
         , filename_out        (input_par_store, "",                 "f",               "filename to output snapshots in BINARY format;  if not given, print directly in standard output","input name")
         , integration_mode    (input_par_store, "base",             "m",               "Integration mode;  base: no time synchronization, orbital parameters and step size update;  orbit: no time synchronization, update orbital parameters and step size every step;  full: use time synchronization (integrateToTime) with full orbital parameters and step size update")
@@ -141,6 +151,11 @@ public:
 #endif
 #ifdef AR_G_FUNC
             {g_func_option.key,            required_argument, &ar_flag, 21},
+#endif
+#ifdef AR_ECC_AUTO_STEP
+            {ecc_auto_step.key,            required_argument, &ar_flag, 29},
+            {ecc_auto_step_e.key,          required_argument, &ar_flag, 30},
+            {ecc_auto_step_de.key,         required_argument, &ar_flag, 31},
 #endif
             {filename_par.key,             required_argument, &ar_flag, 22},
             {filename_out.key,             required_argument, &ar_flag, 23},
@@ -254,6 +269,20 @@ public:
                         abort();
                     }
 #endif
+                    opt_used += 2;
+                    break;
+#endif
+#ifdef AR_ECC_AUTO_STEP
+                case 29:
+                    ecc_auto_step.value = atoi(optarg);
+                    opt_used += 2;
+                    break;
+                case 30:
+                    ecc_auto_step_e.value = atof(optarg);
+                    opt_used += 2;
+                    break;
+                case 31:
+                    ecc_auto_step_de.value = atof(optarg);
                     opt_used += 2;
                     break;
 #endif
@@ -446,6 +475,19 @@ int main(int argc, char **argv){
     else manager.slowdown_timescale_max = NUMERIC_FLOAT_MAX;
     manager.slowdown_pert_ratio_ref = iop.slowdown_ref.value;
     manager.step_count_max = iop.nstep_max.value;
+#ifdef AR_ECC_AUTO_STEP
+    // ecc-auto-step (default off: factor clamped to 1). Usage constraint: designed
+    // and validated for the BTLogH product g only -> explicit error (no silent
+    // disabling) when armed for another g-function mode.
+    manager.ecc_auto_step = iop.ecc_auto_step.value>1 ? iop.ecc_auto_step.value : 1;
+    manager.ecc_auto_step_e = iop.ecc_auto_step_e.value;
+    manager.ecc_auto_step_de = iop.ecc_auto_step_de.value;
+    if (manager.ecc_auto_step>1 && iop.g_func_option.value!=1) {
+        std::cerr<<"Error: --ecc-auto-step >1 requires --g-func 1 (BTLogH): the method is designed and "
+                    "validated for the BTLogH product g only (got --g-func "<<iop.g_func_option.value<<").\n";
+        abort();
+    }
+#endif
     // set symplectic order
     manager.step.initialSymplecticCofficients(iop.sym_order.value);
 
@@ -670,7 +712,14 @@ int main(int argc, char **argv){
             sym_int.profile.prof_tot.start();
 #endif
             if(n_particle==2) sym_int.integrateTwoOneStep(sym_int.info.ds, time_table);
-            else sym_int.integrateOneStep(sym_int.info.ds, time_table);
+#ifdef AR_ECC_AUTO_STEP
+            // (ecc-auto-step, BTLogH builds only): enter the pericenter step subdivision
+            // only when armed and this group runs the BTLogH product g
+            else if (manager.ecc_auto_step>1 && sym_int.g_func_on)
+                sym_int.integrateOneStepEccAutoStep(sym_int.info.ds, time_table);
+            else
+#endif
+                sym_int.integrateOneStep(sym_int.info.ds, time_table);
 #ifdef SDAR_TIME_MEASURE
             sym_int.profile.prof_tot.end();
 #endif

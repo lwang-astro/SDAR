@@ -143,6 +143,19 @@ namespace AR {
             <<std::endl;
     }
 
+    //! ecc-auto-step feature switch: BTLogH builds only
+    /*! The ecc-auto-step pericenter step subdivision (the "e-auto-adjusted step";
+      docs/ecc-auto-step_notes.md; formerly coded "peri-guard") was designed and
+      validated for the BTLogH tree (pericenter-singular product g under a
+      time-varying tide). It is compiled in ONLY for BTLogH builds, so the other
+      g-function methods neither carry the manager fields nor the option; at
+      runtime it stays inert unless the group actually runs the BTLogH product g
+      (g_func_on).
+     */
+#if defined(AR_G_FUNC_BTLOGH)
+#define AR_ECC_AUTO_STEP
+#endif
+
     //! Time Transformed Symplectic integrator manager
     /*! Tmethod is the class contain the interaction function, see sample of interaction.h:\n
      */
@@ -162,6 +175,14 @@ namespace AR {
 #ifdef AR_G_FUNC
         int g_func;  ///> user-selected g-function option propagated to each group integrator (0=standard LogH; 1=method of this build; 2=auto, not available for AR_G_FUNC_BTLOGH)
 #endif
+#ifdef AR_ECC_AUTO_STEP
+        //! ecc-auto-step (docs/ecc-auto-step_notes.md): BTLogH-only pericenter step
+        //! subdivision. A step whose span meets a leaf pericenter corridor is
+        //! integrated as ecc_auto_step identical substeps of ds/ecc_auto_step.
+        int ecc_auto_step;      ///> subdivision factor for gated steps (<=1: off; default off)
+        Float ecc_auto_step_e;  ///> leaf eccentricity threshold (arm above this ecc)
+        Float ecc_auto_step_de; ///> half-width in eccentric anomaly of the pericenter corridor (radians)
+#endif
         
         Tmethod interaction; ///> class contain interaction function
         SymplecticStep step;  ///> class to manager kick drift step
@@ -175,6 +196,9 @@ namespace AR {
                                             step_count_max(0),
 #ifdef AR_G_FUNC
                                             g_func(0),
+#endif
+#ifdef AR_ECC_AUTO_STEP
+                                            ecc_auto_step(1), ecc_auto_step_e(Float(0.99)), ecc_auto_step_de(Float(0.3)),
 #endif
                                             interaction(), step() {}
 
@@ -194,6 +218,11 @@ namespace AR {
 #endif
             ASSERT(slowdown_timescale_max>0);
             ASSERT(step_count_max>0);
+#ifdef AR_ECC_AUTO_STEP
+            ASSERT(ecc_auto_step>=1);
+            ASSERT(ecc_auto_step_e>=0.0&&ecc_auto_step_e<1.0);
+            ASSERT(ecc_auto_step_de>0.0&&ecc_auto_step_de<3.14159265);
+#endif
             ASSERT(step.getOrder()>0);
             ASSERT(interaction.checkParams());
             return true;
@@ -255,6 +284,11 @@ namespace AR {
                  <<"ds_scale                  : "<<ds_scale<<std::endl
 #ifdef AR_G_FUNC
                  <<"g_func                    : "<<g_func<<std::endl
+#endif
+#ifdef AR_ECC_AUTO_STEP
+                 <<"ecc_auto_step             : "<<ecc_auto_step<<std::endl
+                 <<"ecc_auto_step_e           : "<<ecc_auto_step_e<<std::endl
+                 <<"ecc_auto_step_de          : "<<ecc_auto_step_de<<std::endl
 #endif
             ;
             interaction.print(_fout);
@@ -2269,6 +2303,112 @@ namespace AR {
 
 #endif // END AR_MULTI_STEP
 
+#ifdef AR_ECC_AUTO_STEP
+        //! (ecc-auto-step, docs/ecc-auto-step_notes.md; formerly peri-guard) subdivision factor for the coming step
+        /*! Returns manager->ecc_auto_step when any LEAF binary node's orbit phase
+          is inside the pericenter corridor: bound orbit, ecc in (ecc_auto_step_e,1),
+          and eccentric anomaly within ecc_auto_step_de of periapsis, i.e.
+          cosE = (1 - r/semi)/ecc > cos(ecc_auto_step_de) — the same anomaly convention
+          as COMM::Binary::calcEccAnomaly. The phase gate is e-blind:
+          the gated fraction of each orbit is ~2*dE/(2*pi) independent of ecc, unlike
+          an r/q radius gate whose corridor covers the whole orbit once
+          rfactor*(1-e) ~ 2 (the v1 failure mode, measured 4.8x wall on the KL window).
+          Orbit elements come from the canonical static COMM::Binary::particleToSemiEcc
+          (single source of truth with the rest of SDAR) through a SCRATCH object —
+          deliberately NOT bini.calcSemiEccPeriod()/updateBinarySemiEccPeriodIter(),
+          which write the node fields (semi/ecc/period/stab_check_time): the guard must
+          stay read-only w.r.t. the tree, both to avoid disturbing the slowdown
+          machinery between syncs and because the iter updater is stab_check_time-gated
+          (stale elements). A leaf's two members share the same reference frame
+          (own-CM frame in USE_CM_FRAME builds, group frame otherwise), so the relative
+          position/velocity are frame-consistent.
+          Internal nodes are skipped (v1 scope); unbound leaves are skipped (hyperbolic
+          branch has its own clamp).
+          \return subdivision factor (>=1)
+        */
+        int calcEccAutoStepNSub() {
+            const int nsub = manager->ecc_auto_step;
+            if (nsub<=1) return 1;
+            const Float ecc_min = manager->ecc_auto_step_e;
+            const Float dE_cos = cos(manager->ecc_auto_step_de);
+            const Float G = manager->interaction.gravitational_constant;
+            COMM::Binary orb; // scratch orbit element holder (no tree side effects)
+            for (int i=0; i<info.binarytree.getSize(); i++) {
+                auto& bini = info.binarytree[i];
+                // leaves only: both members are particles (v1 scope)
+                if (bini.isMemberTree(0)||bini.isMemberTree(1)) continue;
+                Tparticle* p1 = bini.getMember(0);
+                Tparticle* p2 = bini.getMember(1);
+                if (p1->mass + p2->mass <= Float(0.0)) continue;
+                Float rv; // r dot v (not needed by the gate, output of the shared calc)
+                // canonical SDAR two-body element computation (Binary::particleToSemiEcc)
+                COMM::Binary::particleToSemiEcc(orb.semi, orb.ecc, orb.r, rv, *p1, *p2, G);
+                if (orb.semi<=Float(0.0) || orb.ecc<ecc_min || orb.ecc>=Float(1.0)) continue;
+                // phase gate: eccentric anomaly within dE of periapsis
+                const Float cosE = (Float(1.0) - orb.r/orb.semi)/orb.ecc;
+                if (cosE > dE_cos) {
+#ifdef AR_ECC_AUTO_STEP_DIAG
+                    // TEMP-DIAG: gate firing log (time, ecc, r, semi)
+                    static long long nfire = 0;
+                    if (nfire%50==0)
+                        std::cerr<<"[ecc-auto-step] fire "<<nfire<<" t="<<time_<<" ecc="<<orb.ecc<<" r="<<orb.r<<" a="<<orb.semi<<std::endl;
+                    nfire++;
+#endif
+                    return nsub;
+                }
+            }
+            return 1;
+        }
+
+        //! (ecc-auto-step) one step with pericenter step subdivision — BTLogH builds only
+        /*! Called ONLY when eligible: the call sites (integrateToTime and the sample
+          step loops) select it when ecc_auto_step>1, the group runs the BTLogH product g
+          (g_func_on) and the step is neither a time-sync landing nor boundary-truncated;
+          every other step of every method goes directly to integrateOneStep.
+          When a leaf pericenter approach falls inside this step's SPAN, the step
+          is integrated as nsub identical substeps of ds/nsub.
+          v3 (2026-11-10, user proposal) SYMMETRIC-SPAN gating: v1 decided from the
+          START state only, which breaks the time-reversal symmetry of the step-size
+          SEQUENCE (the backward trajectory would gate a different step set) —
+          measured as quasi-linear quiet-phase error growth (quad.bklogh.pgq.*;
+          NOTES 2026-11-10(n)). v3 predicts with one plain trial step and applies
+          the endpoint-symmetric criterion inside(start) OR inside(end); when the
+          span qualifies only via the endpoint, the trial is rolled back with the
+          controller backup (backupIntData/restoreIntData) and redone subdivided.
+          With the corridor (2*dE ~ 0.6 rad in eccentric anomaly) much wider than
+          one step's E advance, endpoint-OR == span-intersects-corridor, and the
+          gated step set is shared by both time directions (residual asymmetry
+          only for the corridor-edge sliver, second order in the gated-vs-plain
+          step difference). Wall cost: plain steps are their own trial (kept);
+          only corridor-ENTRY steps pay trial + redo.
+        */
+        void integrateOneStepEccAutoStep(const Float _ds, Float _time_table[]) {
+            // fast path: start state already inside the corridor -> gate now
+            // (the OR criterion fires from either endpoint; same as v1 here)
+            if (calcEccAutoStepNSub()>1) {
+                const Float ds_guard = _ds/manager->ecc_auto_step;
+                for (int ig=0; ig<manager->ecc_auto_step; ig++) integrateOneStep(ds_guard, _time_table);
+                return;
+            }
+            // start outside: trial plain step, then test the endpoint
+            // (completes inside(start) OR inside(end))
+            const int bk_size_v3 = getBackupDataSize();
+            Float backup_v3[bk_size_v3];
+            const int bk_written_v3 = backupIntData(backup_v3);
+            ASSERT(bk_written_v3 == bk_size_v3);
+            (void)bk_written_v3;
+            integrateOneStep(_ds, _time_table);
+            if (calcEccAutoStepNSub()>1) {
+                // span entered the corridor: roll back the trial, redo gated
+                const int bk_read_v3 = restoreIntData(backup_v3);
+                ASSERT(bk_read_v3 == bk_size_v3);
+                (void)bk_read_v3;
+                const Float ds_guard = _ds/manager->ecc_auto_step;
+                for (int ig=0; ig<manager->ecc_auto_step; ig++) integrateOneStep(ds_guard, _time_table);
+            }
+        }
+#endif // AR_ECC_AUTO_STEP
+
         //! integration for one step
         /*!
           @param[in] _ds: step size
@@ -3401,7 +3541,16 @@ namespace AR {
 #endif
 
                 if(n_particle==2) integrateTwoOneStep(ds[ds_switch], time_table);
-                else integrateOneStep(ds[ds_switch], time_table);
+#ifdef AR_ECC_AUTO_STEP
+                // (ecc-auto-step, BTLogH builds only) enter the pericenter step
+                // subdivision only when armed, this group runs the BTLogH product g,
+                // and the step is neither a time-sync landing nor boundary-truncated;
+                // step_count not inflated. See docs/ecc-auto-step_notes.md.
+                else if (manager->ecc_auto_step>1 && g_func_on && !time_end_flag && !ds_truncated)
+                    integrateOneStepEccAutoStep(ds[ds_switch], time_table);
+                else
+#endif
+                    integrateOneStep(ds[ds_switch], time_table);
 
 #ifdef SDAR_TIME_MEASURE
                 if (time_end_flag) profile.prof_int_tsyn.end();

@@ -180,6 +180,7 @@ For N-body simulations, unit 0 (unscaled, G=1, total mass=1) or unit 4 (Msun/pc/
 | `-p` | string | Load parameters from a file | "" |
 | `--g-func` | int | g-function mode: 0 = standard LogH, 1 = method of this build, 2 = auto switch 1↔0 (rejected for btlogh; g-func builds only) | 0 |
 | `--break-check` | flag | Record hyperbolic-escape break events to stderr (record only — does not stop integration) | off |
+| `--ecc-auto-step` | int | n_sub substeps near a leaf pericenter (btlogh only, needs `--g-func 1`); `-e`, `-de` set threshold and half-width — see `docs/ecc-auto-step_notes.md` | 0 (off) |
 
 Other tunables — `-o`, `-r`, `-k`, `-i`, `--ds-scale`, `--dt-min`, `--slowdown-ref`, `--slowdown-timescale-max` — keep their defaults unless there is a specific reason; confirm any change with the user.
 
