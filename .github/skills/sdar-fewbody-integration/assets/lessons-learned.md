@@ -99,6 +99,15 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 **Root cause**: 一个"内存上限"参数在代码里同时充当**内存、正确性、栈安全**三种边界;所有下游都默认邻居数 ≤ 上限,但没有任何一处把这个假设写成显式检查。历史上限是 2025-11-17 为 100k 成员 cluster 内存事故打的补丁(commit 6929e5f),补丁只封了内存一侧。
 
 **Prevention rule**: (1) 放宽/移除任何数值上限前,`grep` 该量的全部消费者,逐一回答"超过上限时会怎样"——计数、地址、栈尺寸三类假设都要查,并核对每一假设所依赖的运行环境前提(如栈大小约定);(2) 填充点的容量保证必须显式(增长或检查+报错),不得依赖会被 NDEBUG 剥离的 ASSERT;(3) 依赖输入规模的可变长度数组不用栈 VLA,用 thread_local 按需增长缓冲(稳态零分配、免每次 malloc,`COMM::List::ensureSize` 模式;顺带消除非标准扩展);(4) 给 `COMM::List` 加 `growMem` 这类会搬迁底层数组的 API 前,审计所有 `getDataAddress()` 持有点的存活范围(本次审计:全部读取方为单函数内瞬态,AR 消费与 Hermite 重建严格串行);(5) 设计不变量要注释固化:`NBAdr::adr` 指向 `groups` List 元素与 link 模式 particles 数组,**groups List 自身必须保持一次性预留不可增长**。
+
+### 2026-11-18: BUG note 的代码级假设必须先对实际构建旗标/实测状态核实——gt_drift_inv 在 TTL 与 LogH 构建下是不同规范，hermite 恒 -D AR_TTL
+
+**Mistake**: 排查 `adaptive ds below time resolution` 崩溃时沿 note 的 LogH 读法（`calcGTDriftInv(ekin-etot_ref)`，怀疑 etot_ref 记账被扰动势污染）走了一长段弯路；note 还断言 `--slowdown-ref 1e-30` ⇒ κ≡1。实测两者都错：hermite Makefile 恒定义 `-D AR_TTL -D AR_SLOWDOWN_TREE`，崩溃打印的 `gt_drift_inv` 是 TTL 状态量 `gt_drift_inv_`（=|U|/κ）而非 LogH 族量；且 N=2 组根节点 `pert_out==0` 时 κ=timescale/period（slow_down.h），与 `--slowdown-ref` 完全无关——实际 κ=5.03e13（timescale-max 饱和）。
+
+**Root cause**: 同一符号在不同构建旗标（TTL/LogH、SLOWDOWN_TREE、CM_FRAME、KDK_PERT）下走不同 `#ifdef` 分支、语义不同；CLI 参数→内部状态的推断（ref→κ）没有用日志/print 实测核对就当作事实。诊断入口的 `AR_COLLECT_DS_MODIFY_INFO` 打印（sd、pert_in、n_ptcl）一条就足以推翻两个假设。
+
+**Prevention rule**: 排查任何 gauge/记账类 bug 前：(a) 先看该二进制的 Makefile DEFS 与 `git status`（本次顺带确认未提交 peri-guard 改动默认关闭、无关）；(b) note/注释里的参数→状态推断先用现成诊断打印核实（sd/sd_org/pert_in/pert_out/n_ptcl 都在 Negative_step 行里）；(c) 拿不准哪个 `#ifdef` 分支生效时，用一次性 worktree 加 TEMP-DIAG print 直接观测，不靠静读推断。
+
 ---
 
 ## AR Integrator & Time Synchronization

@@ -398,14 +398,18 @@ int main(int argc, char **argv){
                  <<"minimum block step, group times may be inconsistent with the block grid.\n";
     }
     // 2) dt_min must stay resolvable in floating point up to the end of the run. Once it
-    //    approaches ~eps*t_end, the block time grid (correctTimeRoundOff) and the AR time
-    //    resolution near the end degrade.
+    //    approaches ~eps*|t|, the block time grid (correctTimeRoundOff) and the AR time
+    //    resolution near the end degrade. The scale is the largest absolute time the run
+    //    reaches, max(|t_start|, |t_end|); this is unit-invariant (rescaling the time
+    //    unit rescales dt_min and the threshold together) and covers restarts from a
+    //    large time-zero, so no artificial floor is applied.
     {
-        const Float t_end = iop.time_end.value > 1.0 ? iop.time_end.value : 1.0;
-        const Float dt_min_resolvable = 8.0*std::numeric_limits<Float>::epsilon()*t_end;
+        const Float t_max = std::max(fabs(iop.time_zero.value), fabs(iop.time_end.value));
+        const Float dt_min_resolvable = 8.0*std::numeric_limits<Float>::epsilon()*t_max;
         if (manager.step.getDtMin() < dt_min_resolvable) {
             std::cerr<<"Warning: dt_min ("<<manager.step.getDtMin()
-                     <<") < 8*eps*t_end ("<<dt_min_resolvable<<"). "
+                     <<") < 8*eps*t_max ("<<dt_min_resolvable
+                     <<", t_max = max(|t_start|,|t_end|)). "
                      <<"The block time-step grid is no longer resolvable in the current Float "
                      <<"precision by the end of the run (t_end="<<iop.time_end.value<<"). "
                      <<"Consider increasing dt-min, shortening the run, or enabling "
