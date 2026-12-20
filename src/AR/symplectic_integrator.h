@@ -345,7 +345,6 @@ namespace AR {
         Float de_kick_sd_cum_;    // cumulative kappa-weighted perturbation work credited to etot_sd_ref_
 #endif
 
-
 #endif
 
 #ifdef AR_TTL
@@ -611,7 +610,6 @@ namespace AR {
             }
         }
 
-
         //! Calculate twice (slowdown) kinetic energy iteration function with binary tree
         /*! cumulative ekin_ and ekin_sd_. Notice these two values should be initialized to zero and reduce by two after iteration.
           @param[in] _inv_nest_sd_up: upper inverse nested slowdown factor
@@ -665,7 +663,6 @@ namespace AR {
             ekin_ *= 0.5;
             ekin_sd_ *= 0.5;
         }
-
 
         //! iteraction function to kick velocity with binary tree
         /*! First time step will be calculated, the velocities are kicked
@@ -738,7 +735,6 @@ namespace AR {
 #endif
             kickVelIter(bin_root, _dt);
         }
-
 
         //! drift position with slowdown tree
         /*!
@@ -1339,7 +1335,6 @@ namespace AR {
                     Float vel_sd[3] = {vel_rel[0] * inv_nest_sd + _vel_sd_up[0], 
                                        vel_rel[1] * inv_nest_sd + _vel_sd_up[1], 
                                        vel_rel[2] * inv_nest_sd + _vel_sd_up[2]}; 
-
 
                     Float* gtgrad = force_[i].gtgrad;
                     dgt_drift_inv += (vel_sd[0] * gtgrad[0] + 
@@ -2483,7 +2478,6 @@ namespace AR {
 #endif
         }
 
-
         //! integration for two body one step
         /*! For two-body problem the calculation can be much symplified to improve performance. 
           Besides, the slow-down factor calculation is embedded in the Drift (for time) and Kick (for perturbation). 
@@ -3349,7 +3343,6 @@ namespace AR {
                         }
                     }
 
-
                     // update binary orbit and ds if unstable
                     if (!time_end_flag&&!binary_update_flag) {
                         bool update_flag=updateBinarySemiEccPeriodIter(bin_root, G, time_);
@@ -3625,6 +3618,40 @@ namespace AR {
                     / std::max(abs(etot_ref_bk), abs(epot_));
 #endif
 
+                // (2026-12-18) Round-off floor of the monitor. E_sd is formed
+                // from GROUP-FRAME coordinates: a tight pair far from the
+                // frame origin carries eps*|x|/r_ij of rounding in its
+                // separation, and near the pericenter of a near-parabolic
+                // binary this reaches the tolerance (measured: a = 3.3e-5,
+                // e = 0.999982, r_p = 6e-10 at |x| = 4e-4 ... 1e-3 gives
+                // 1e-10 ... 4e-10 per step against a tolerance of 1e-10). A ds
+                // reduction cannot remove it; the controller halved ds through
+                // six decades without effect and dt hit the time floor
+                // ("adaptive ds below time resolution"). The floor is
+                // evaluated only when the raw error is above the tolerance,
+                // and nothing changes unless the floor itself reaches the
+                // tolerance: below that the step sequence is bit for bit the
+                // previous one. Above it the part of the error within the
+                // floor is not controlled (the monitor cannot see it). Only
+                // the reduce gate uses the corrected error: the modify
+                // factor, the recovery of ds after a reduction and the
+                // enlargement keep the raw error, so the step size is never
+                // grown back while the monitor sits at its floor (measured:
+                // recovering on the corrected error loosens the effective
+                // tolerance to the floor, S6_s1 t = 0.05 |dE/E0| 2.3e-5
+                // instead of 9.8e-7).
+                Float roundoff_floor = 0.0;
+                Float control_error_ctrl = control_error_abs;
+                // (tolerance 0 keeps the old gate err > 0: no floor is applied)
+                if (control_error_abs>energy_error_rel_max
+                    && energy_error_rel_max>Float(0.0)
+                    && info.fix_step_option!=FixStepOption::always) {
+                    roundoff_floor = calcEnergyRoundoffFloor();
+                    if (roundoff_floor>=energy_error_rel_max) {
+                        control_error_ctrl = std::max(Float(0.0), control_error_abs - roundoff_floor);
+                    }
+                }
+
                 // get integration error for extended Hamiltonian
                 Float integration_error_rel_abs = abs(H-H_bk);
                 // H should be zero initially
@@ -3700,7 +3727,9 @@ namespace AR {
                              <<"err/max "<<1.0/integration_error_ratio<<" "
                              <<"errcum/E "<<integration_error_rel_cum_abs<<" "
                              <<"dt "<<dt<<" "
-                             <<"n_ptcl "<<n_particle<<" ";
+                             <<"n_ptcl "<<n_particle<<" "
+                             <<"floor "<<roundoff_floor<<" "
+                             <<"ctrl/max "<<control_error_ctrl/energy_error_rel_max<<" ";
                     for (int i=0; i<info.binarytree.getSize(); i++) {
                         auto& bini = info.binarytree[i];
                         std::cerr<<"semi "<<bini.semi<<" "
@@ -3792,7 +3821,6 @@ namespace AR {
                     abort();
                 }
 
-
 #ifdef AR_DEEP_DEBUG
                 printMessage("");
                 std::cerr<<"Timetable: ";
@@ -3825,7 +3853,10 @@ namespace AR {
                 // the H-gauge signal (integration_error_rel_abs) is printed
                 // for diagnostics only (it carries the kappa-resync
                 // re-normalization artifact — not energy error)
-                if(control_error_abs>energy_error_rel_max && info.fix_step_option!=FixStepOption::always) {
+                // (2026-12-18) the gate uses the floor-corrected error (see
+                // roundoff_floor above); the step-enlargement branch below keeps
+                // the raw error on purpose.
+                if(control_error_ctrl>energy_error_rel_max && info.fix_step_option!=FixStepOption::always) {
 
                     bool check_flag = true;
 
@@ -4503,8 +4534,6 @@ namespace AR {
             return manager->interaction.calcH(ekin - etot_ref, epot);
         }
 
-
-
 #ifdef AR_SLOWDOWN_TREE
         //! reset cumulative energy change due to slowdown change
         void resetDESlowDownChangeCum() {
@@ -4564,6 +4593,57 @@ namespace AR {
          */
         Float getEtotSlowDown() const {
             return ekin_sd_ + epot_sd_;
+        }
+
+        //! (2026-12-18) a-priori round-off floor of the per-step sd-energy error monitor
+        /*! The monitor forms E_sd from GROUP-FRAME coordinates: a pair term
+            U_ij = G m_i m_j / |x_i - x_j| inherits the coordinate rounding
+            eps*|x_k| of both members, i.e. a relative error
+            eps*(|x_i|+|x_j|)/r_ij. For a tight pair far from the frame origin
+            this is amplified by |x|/r (1e6-1e7 at the pericenter of a
+            near-parabolic binary inside a group); the consecutive-step
+            difference decorrelates, giving a per-step |dE_sd| noise that a
+            ds reduction cannot remove. The factor 8 covers the measured
+            spread (noise up to twice the 2*eps estimate).
+            Evaluated only when the raw error is above the tolerance.
+            \return floor of |dE_sd| / max(|etot_sd_ref|, |epot_sd|), kappa-invariant; 0 in USE_CM_FRAME builds (relative coordinates, no cancellation) and for <= 1 massive particle
+         */
+        Float calcEnergyRoundoffFloor() const {
+#ifdef USE_CM_FRAME
+            return Float(0.0);
+#else
+            const Float G = manager->interaction.gravitational_constant;
+            const int n = particles.getSize();
+#ifdef AR_SLOWDOWN_TREE
+            const Float escale = std::max(abs(etot_sd_ref_), abs(epot_sd_));
+            const Float sd_scale = (epot_!=Float(0.0)) ? epot_sd_/epot_ : Float(1.0);
+#else
+            const Float escale = std::max(abs(etot_ref_), abs(epot_));
+            const Float sd_scale = 1.0;
+#endif
+            if (!(escale>Float(0.0))) return Float(0.0);
+            Float amp = 0.0;
+            // indexed access: pos is a Float[3] for SDAR particles and a
+            // ParticleSimulator::F64vec for PeTar's hard particles
+            for (int i=0; i<n; i++) {
+                const Float mi = particles[i].mass;
+                Float xi2 = 0.0;
+                for (int c=0; c<3; c++) xi2 += particles[i].pos[c]*particles[i].pos[c];
+                for (int j=i+1; j<n; j++) {
+                    Float r2 = 0.0, xj2 = 0.0;
+                    for (int c=0; c<3; c++) {
+                        const Float dr = particles[j].pos[c]-particles[i].pos[c];
+                        r2 += dr*dr;
+                        xj2 += particles[j].pos[c]*particles[j].pos[c];
+                    }
+                    if (!(r2>Float(0.0))) continue;
+                    const Float r = sqrt(r2);
+                    const Float u_sd = G*mi*particles[j].mass/r*sd_scale;
+                    amp = std::max(amp, abs(u_sd/escale)*(sqrt(xi2)+sqrt(xj2))/r);
+                }
+            }
+            return Float(8.0)*std::numeric_limits<Float>::epsilon()*amp;
+#endif
         }
 
         //! get energy error with inner slowdown

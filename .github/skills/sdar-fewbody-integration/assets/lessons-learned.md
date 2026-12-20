@@ -108,6 +108,29 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: 排查任何 gauge/记账类 bug 前：(a) 先看该二进制的 Makefile DEFS 与 `git status`（本次顺带确认未提交 peri-guard 改动默认关闭、无关）；(b) note/注释里的参数→状态推断先用现成诊断打印核实（sd/sd_org/pert_in/pert_out/n_ptcl 都在 Negative_step 行里）；(c) 拿不准哪个 `#ifdef` 分支生效时，用一次性 worktree 加 TEMP-DIAG print 直接观测，不靠静读推断。
 
+### 2026-12-18: 【诊断和网格没有单次时间预算——S–B / B–B 的单次测试应 ≤ 1 分钟】
+
+**Mistake**: 为定位 abort 又发射了多小时的单次运行：星团 N = 500 跑到 t = 60（2–5 分钟 / 时间单位，单次 1–5 小时）、带 `AR_COLLECT_DS_MODIFY_INFO` 的诊断构建（每个 run 写出 2 GB stderr，单是打印就占去前 10 分钟）；诊断做了近 2 小时才给结论。
+
+**Root cause**: 没有“单次运行 ≤ 1 分钟”的硬上限，run 的时长由 t_end 和输出习惯决定，而不是由要回答的问题决定；诊断信息全量落盘而不是计数；结论没有在“已足以判定假设”的时刻收口（κ_root = 1 对照 + MPFR 对照在半小时内就已给出答案）。
+
+**Prevention rule**: ① 孤立 S–B / B–B 测试一律 `timeout 60`，超时记为“过慢”而不是让它跑完；② 诊断构建的 stderr 走管道计数（awk 分桶），只把末段样本落盘；③ 每个诊断假设先写下“哪种观测能否定它”，拿到否定性观测后立即收口汇报，补充实验放到用户确认方向之后；④ 星团级验证用短窗口：从一个公共快照重启、只比 Δt ≤ 0.5 的窗口（≤ 1 分钟），不再整程跑到 t = 60。
+
+### 2026-12-18: 【SDAR 公共头文件的改动必须过 PeTar 编译检查——`particles[i].pos` 在 PeTar 里是 `F64vec`，不是 `Float[3]`】
+
+**Mistake**: 控制器舍入地板先用 SDAR 自己的三套构建（double、MPFR、AR driver）验证通过，差一点就报告“完成”；补做的 PeTar 编译检查（只编译不安装，31 s）在 `calcEnergyRoundoffFloor` 处报 `cannot convert ParticleSimulator::F64vec to const Float*`。
+
+**Root cause**: SDAR 的 `Particle::pos` 是 `Float[3]`，PeTar 的硬粒子包的是 FDPS 粒子（`pos` 是 `ParticleSimulator::F64vec`）；头文件里的模板代码只对着 SDAR 的粒子类型写，`const Float* xi = particles[i].pos;` 在 SDAR 里合法、在 PeTar 里必炸——同一个模板类的三套实例化只有 PeTar 的那一套没被编过。
+
+**Prevention rule**: ① SDAR 公共头文件里对粒子坐标一律下标访问（`particles[i].pos[c]`）；② `SDAR/src/` 有改动就在报告前做一次 PeTar 的只编译构建（`make -C PeTar -j16`，不 install、不 select），double、MPFR、PeTar 是同一个头文件的三个编译目标，缺一不可；③ `sample/test/Makefile` 的目标只依赖 `.cxx`、不依赖头文件——只改头文件后 `make` 报 up to date 而不重编（本次单元测试二进制比头文件旧，到 review 才发现），重编用 `make -B`，报告前核对每个验证二进制的 mtime 晚于头文件。
+
+### 2026-12-18: 【A/B 对比运行必须单线程且不超订——超订下未改动的参考二进制从 abort 变成跑完】
+
+**Mistake**: 38 个进程 × 32 个 OMP 线程并发跑验证集时，未修改的参考二进制在 T7 上跑完了（不超订时 6 次里 6 次在 t = 0.0234 abort）、在 S6_s1 上到 t = 0.05 才 abort（正常 6.1e-5）；差一点把这组参考结果当成真值写进对比表。
+
+**Root cause**: 未查（OMP 调度相关的浮点归约顺序是候选）；同类现象见 2026-11-03 条（PeTar BSE kick 在 OMP 下逐 run 不可复现）。旁证：单线程下重复运行的物理列逐位一致，只有 `[s]` 墙钟列不同。
+
+**Prevention rule**: ① 对比运行固定 `OMP_NUM_THREADS=1`，并发数 ≤ 核数；② 参考与新版各重复一次、核对物理列逐位一致后再下结论；③ out.log 的 md5 / diff 先去掉带 `[s]` 的列（2026-08-27 条的同类）。
 ---
 
 ## AR Integrator & Time Synchronization
@@ -308,6 +331,13 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 变），再下机制结论；③ 半径类门控（r<k·q）先算走廊宽度随 e 的标度，R(1−e)≳2 即
 全轨道被门控——需要 e 无关门时用相位门（cosE>cos dE，走廊固定 2dE/2π）。
 
+### 2026-12-18: 【`adaptive ds below time resolution` 有两种机制——星团 regime 的是组框架坐标的舍入地板，与 slowdown 无关】
+
+**Mistake**: 把 Hermite driver 里的 `adaptive ds below time resolution` abort 归到 slowdown（邻居列表为空 → pert_out = 0 → κ 取上限），并在 `-e 1e-10` 下反复重跑星团去找证据。
+
+**Root cause**: 逐步能量监视量 E_sd = ekin_sd + epot_sd − etot_sd_ref 用组的**绝对坐标**计算：一对近抛物线双星（a ~ 3–5e-5，e ≈ 0.99998–0.999996，近心点 r_p ~ 2e-10 … 6e-10，来自紧凑层级的偏心率激发）离组原点 |x| ~ 4e-4，相对距离在每次 drift 回写时带 ε|x|/r ~ 1e-10 … 1e-9 的相对舍入，与容差 1e-10 同量级；缩小 ds 不降低这个噪声，控制器在近心点把 ds 连降 6–8 个量级，dt = ds/gt 落到时间地板 4ε·max(|t|, |t_end|) 之下 → abort。判据：κ_root 强制为 1（`--slowdown-timescale-max 1e-6`）时 seed 3 / 5 仍在第一块 abort；无扰动体的孤立复现在根 slowdown 开 / 关两种设置下 abort 时刻相同；30 位 MPFR 构建同 IC 零次控制器干预；CM 框架的 AR driver 同 IC 不 abort（那里地板只有 2ε）；seed 5 的 abort 组所有节点 κ = 1、pert_out = 0，误差停在 1.0–2.2 × 容差、不随 ds 下降。另一种机制才是 slowdown 的：`--slowdown-ref` 极小 + `--slowdown-timescale-max` 极大时（论文 cap 约定），无邻居的组 κ_root = timescale/period 取到 ~1e13（2026-11-18 条、BUG note 的签名：gt_drift_inv ~ −1e-11、time = 0）；κ_root 不进 BLogH 的 ds 估计器，重启后第一步欠分辨 κ_root 倍（T5 三体：κ_root = 20.8 时每内轨 0.83 步、首步误差 570 × 容差；κ_root = 1 时 17.6 步、3.6 × 容差），κ_root ~ 1e13 时完全失控。这一机制本次没有重测。
+
+**Prevention rule**: ① 见到该 abort 先读 abort 行与末段 `Large_energy_error` 再动 slowdown：κ 全为 1 且 `err/max` 钉在 1–3、ds 已降 6 个量级以上 = 舍入地板；κ ~ 1e13、gt ~ 1e-11 或为负 = κ 上限机制；② 容差 1e-10 配组框架双精度坐标在 |x|/r_p ≳ 5e5 的近心点不可达，控制器需要舍入地板 floor = C·ε·max_ij (U_ij/E_scale)(|x_i|+|x_j|)/r_ij，用 max(|ΔE_sd|/E − floor, 0) 对容差（2026-12-18 已实现：`calcEnergyRoundoffFloor`，机制与验证见 `docs/ar-controller-roundoff-floor_notes.md`，回归在单元测试 S12；实现时实测到两条设计约束：恢复 / 放大 ds 的比值必须留在原始误差上——用扣减后的误差会让控制器把有效容差放宽到地板（S6_s1 t = 0.05：|dE/E0| 2.3e-5 对 9.8e-7）；粒子坐标必须下标访问，PeTar 的 `pos` 是 `F64vec`）；③ 诊断顺序 = 先做秒级最小复现（三体 + 一条近抛物线双星），再做 MPFR / CM 框架对照，星团级重跑放最后；④ `-e 1e-8` 的“恢复”run 不是出路：星团里 1e-3 量级的离散能量跃迁（seed 2 t ≈ 1.24：2.5e-3；seed 7 t ∈ (5, 9)：1.6e-2）在默认容差下同样出现，来自 Hermite 侧的时间步系数而不是 AR 容差——seed 2 把 `--eta-4th` 从 0.1 收到 0.01 后 t ≈ 1.24 的跃迁消失（−8.8e-5 → +6e-6 一带），但别处又出现 ~5e-4 的跃迁（`--eta-2nd` 1e-4 时更差）；默认 η 下总能量误差对判据比较没有分辨力；⑤ abort 修好之后先看它掩着的东西：修复后的 seed 1 / 4 立刻显出 1.3e-4 … 1.8e-4 的能量跃迁（t = 2.0 … 4.5，组内粒子能量 `dE_SD`）。区分“跃迁是不是地板造成的”的办法是插桩构建逐个打印 floor-limited 步、按输出区间（stderr 的 `CM:` 标记）对齐统计：seed 1 的 706 个 floor-limited 步集中在 t = 1.16–1.19 和 1.91–1.94，跃迁区间内为 0，且 700 步的那段能量是平的——跃迁属于控制器重启后大误差被接受的那一类（区间内每 0.03 时间单位 2e4–6e4 次干预、误差达 7e4 × 容差），归计划条目 1a。⑥ 控制器“一次缩减后即接受”的规则（`check_flag=false` 路径）实测：seed 1 前 2.4 时间单位里 6.2e5 个重做步带着超容差的误差被直接保留（中位 2.1×、90% 7×、99% 21×、最大 377×；floor/tol ≤ 0.28，与地板无关）——有效逐步控制其实是名义容差的 2–20 倍，评估任何控制器改动都先拿这个口径当基线（见 `docs/ar-controller-roundoff-floor_notes.md` §6）。
 ---
 
 ## Documentation & Units
