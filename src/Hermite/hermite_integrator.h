@@ -2501,7 +2501,7 @@ namespace H4{
                         da2 += da*da; a2 += ptcl[k].acc0[d]*ptcl[k].acc0[d];
                         dj2 += dj*dj; j2 += ptcl[k].acc1[d]*ptcl[k].acc1[d];
                     }
-                    const Float norm = std::max(std::sqrt(a2), std::sqrt(j2));
+                    const Float norm = std::max(sqrt(a2), sqrt(j2));
                     const Float scale = std::max(norm, static_cast<Float>(1e-300));
                     std::ios::fmtflags geid_f = std::cerr.flags();
                     std::streamsize geid_p = std::cerr.precision();
@@ -2510,10 +2510,10 @@ namespace H4{
                              <<" event: "<<geid_event_count_
                              <<" index: "<<k
                              <<" time_stash: "<<geid_stash.time
-                             <<" dacc: "<<std::sqrt(da2)
-                             <<" dacc_rel: "<<(std::sqrt(da2)/scale)
-                             <<" djerk: "<<std::sqrt(dj2)
-                             <<" djerk_rel: "<<(std::sqrt(dj2)/scale)
+                             <<" dacc: "<<sqrt(da2)
+                             <<" dacc_rel: "<<(sqrt(da2)/scale)
+                             <<" djerk: "<<sqrt(dj2)
+                             <<" djerk_rel: "<<(sqrt(dj2)/scale)
                              <<" dpot: "<<(ptcl[k].pot - geid_stash.pot)
                              <<" dt_stash: "<<geid_stash.dt
                              <<std::endl;
@@ -3258,7 +3258,7 @@ namespace H4{
                     const Float dr0 = pj.pos[0]-pi.pos[0];
                     const Float dr1 = pj.pos[1]-pi.pos[1];
                     const Float dr2 = pj.pos[2]-pi.pos[2];
-                    geid_epot -= geid_G*pi.mass*pj.mass/std::sqrt(dr0*dr0+dr1*dr1+dr2*dr2);
+                    geid_epot -= geid_G*pi.mass*pj.mass/sqrt(dr0*dr0+dr1*dr1+dr2*dr2);
                 }
             }
             return geid_ekin+geid_epot;

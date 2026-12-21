@@ -239,10 +239,12 @@ namespace H4{
             Float dt_ref = TimeStep4th::calcDt2nd(_acc0, _acc1);
             // degenerate branch (zero acceleration or zero jerk): the criterion
             // has no force scale; use the geometric crossing bound instead
+            // (unqualified sqrt: std::sqrt has no mpfr::mpreal overload, the unqualified
+            // call resolves by argument-dependent lookup and is identical for double)
             if (dt_ref == NUMERIC_FLOAT_MAX && _r_dt_limit > 0.0) {
                 const Float v_sq = _vel[0]*_vel[0] + _vel[1]*_vel[1] + _vel[2]*_vel[2];
                 if (v_sq > 0.0)
-                    dt_ref = std::max(Float(eta_4th)*_r_dt_limit/std::sqrt(v_sq), dt_min_);
+                    dt_ref = std::max(Float(eta_4th)*_r_dt_limit/sqrt(v_sq), dt_min_);
             }
             Float dt = _dt_limit;
             while(dt > dt_ref) dt *= 0.5;
@@ -287,7 +289,7 @@ namespace H4{
             if (dt_ref == NUMERIC_FLOAT_MAX && _r_dt_limit > 0.0) {
                 const Float v_sq = _vel[0]*_vel[0] + _vel[1]*_vel[1] + _vel[2]*_vel[2];
                 if (v_sq > 0.0)
-                    dt_ref = std::max(Float(eta_4th)*_r_dt_limit/std::sqrt(v_sq), dt_min_);
+                    dt_ref = std::max(Float(eta_4th)*_r_dt_limit/sqrt(v_sq), dt_min_);
             }
             Float dt = _dt_limit;
             while(dt > dt_ref) dt *= 0.5;
