@@ -15,6 +15,8 @@ Periodically reviewed → verified entries are elevated to `SKILL.md` as hard ru
 
 - [Build & Baseline Methodology](#build--baseline-methodology)
 - [AR Integrator & Time Synchronization](#ar-integrator--time-synchronization)
+- [Hermite Driver](#hermite-driver)
+- [Group Switching Criterion](#group-switching-criterion)
 - [Documentation & Units](#documentation--units)
 - [Python Tools](#python-tools)
 
@@ -84,6 +86,7 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 1. 版本后缀已并入脚本（2026-10-22 起）：`get_version.sh` 写出 `<提交数+1>` 并自动保留既有 `e` 后缀，提交前只需运行脚本+stage，删除人工追加步骤（PeTar `tools/get_version.sh` 同步修复）；
 2. 断言"工具 X 有 bug"之前必须先读 X 的源码并复现 X 的原始输出（本次脚本裸输出是正确的 `470`，读三行源码即可证伪）；
 3. 检查"自动化输出是否被污染"时先查命令历史里的重定向/echo 覆盖，再怀疑工具本身。
+
 ### 2026-10-25: 为某条代码路径构造 A/B 前必须先静态核对路由前提——kickEtot 仅 n≥3 组调用、standalone 组的 acc_pert 需组外邻居
 
 **Mistake**: 为验证 LogH κ-加权记账修复，连造三个 A/B 场景全部空转：整组三体（无外部摄动者，acc_pert≡0）、2 体组+单摄动者与强摄动 2 体组（2 体组走 `integrateTwoOneStep`，根本不调用 `kickEtot`）。第四个场景（3 体组+外摄动者）才激活路径，第五个（T7 移植）才得到定量分离（AR 步数 166k→76）。
@@ -140,6 +143,23 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: ① 对比运行固定 `OMP_NUM_THREADS=1`，并发数 ≤ 核数；② 参考与新版各重复一次、核对物理列逐位一致后再下结论；③ out.log 的 md5 / diff 先去掉带 `[s]` 的列（2026-08-27 条的同类）。
 
+### 2026-12-21: 【`ADJUST_GROUP_DEBUG` 构建与生产旗标构建数值不等价——验证跑必须用生产旗标集】`geidCalcEtotTrue()` 在每次成组变化时回写组员坐标
+
+**Mistake**: 清理判据代码后做回归，调试旗标集（`AR_DEBUG`/`BINARY_DEBUG`/`HERMITE_DEBUG`/`ADJUST_GROUP_DEBUG`）的构建与清理前逐位相同，而生产旗标集的构建与它从第一个块步起就不同（seed-6 窗口 24402 个单元不同）；此前 7 个 seed 的 m0/m1 对比、归因和耗时全部用的是带该宏的 "quiet" 构建（`sample/Hermite/Makefile` 的默认 `CXXFLAGS` 也带它），即那些数字不是生产构建的轨迹。
+
+**Root cause**: `ADJUST_GROUP_DEBUG` 不是纯打印：`adjustGroups` 在每次成组事件调用 `geidCalcEtotTrue()`（真 N 体能量，O(N²)），它先执行 `writeBackGroupMembers()`——把组员坐标从组坐标系回写进 `particles[]`（带末位舍入），于是每次成组变化都多了一次状态改写（静态核对：宏内其余语句只动 `geid_*` 自己的存储或打印用的局部量；"回写即全部原因"未做单独实验，宏 ± 对比是实测）；其余三个调试宏单独加入时与生产构建逐位相同（已实测）。对已提交的 HEAD 构建（不带群的切换）做同样的 ±宏对比，结果同样不同——与本次清理无关，是既有行为。
+
+**Prevention rule**: ① 任何要报数值的运行（A/B、回归、标定、耗时）用生产旗标集构建；调试宏只用于小系统的定位打印，且用前先在同一窗口做"±宏"逐位对比（单线程、去 `[s]` 列），确认数值惰性后才可混用；② 调试代码不得调用改状态的函数：在副本上算（`geidCalcEtotTrue` 应回写前备份、算完恢复，或改成对临时拷贝求和）；③ `sample/Hermite/Makefile` 的默认 `CXXFLAGS` 带全套调试宏——`make install` 装出的 `~/bin/hermite.*` 是调试构建，不能当生产参考；④ 两个构建逐位不同的归因顺序：先逐个宏单独加（4 次短跑），再在宏内找非打印语句（本次 16 个块里只有 `geidCalcEtotTrue` 调 `writeBackGroupMembers`）。
+
+---
+
+### 2026-12-22: out.log 逐位比较必须按列名剔除 `prof_*[s]` 计时**字段**——"剔除含 [s] 的行"只删掉了表头
+
+**Mistake**: 判据重构的 A/B 锚点验证用"逐行原文 diff"比较两个 `out.log`,得到"5/6 行不同、物理列分叉"的结论,据此认定逐节点重构与结构体删除改变了分组决策;随后一轮错误方向的归因——假设检验型重编译(子树质量和 vs 节点 m1/m2)、从会话记录逆向重建 v22 源码、给闸门函数加打印追踪 5.5M 次调用——全部"证实"分歧存在,直到把首个不一致字段对到表头列名才发现:**第 74 列就是 `prof_tot[s]`,差异全部来自 8 个 wall-clock 计时字段**(prof_tot/prof_H4_single/prof_H4_group/prof_adjust/prof_init/prof_modify/prof_select/prof_AR),物理列逐位一致、全部锚点通过。
+
+**Root cause**: hermite 驱动的 `out.log` 把计时作为**字段**嵌在每个数据行的全局段末尾(表头 74–81 列),不是独立行;旧经验"对比须剔除 [s] 计时列"被误执行为 `grep -v "\[s\]"`——只有表头行含 `[s]` 字样,数据行里的计时值一个都没剔除。且"物理分歧"结论在未做列名对齐的字段级核对前就下了,假设检验重编译在计时噪声下必然"失败",反过来强化了误判。
+
+**Prevention rule**: ① `out.log` 逐位比较必须解析表头行、按列名剔除所有含 `[s]` 的**列**(每行 split 后按列索引删),剔除行是无效操作;② 报"物理分歧"前先做一次字段级对比并打印首个不一致字段的**列名**——本条规则一步即可暴露 prof_tot[s],省去整轮假归因;③ 两个不同二进制的计时字段天然不同,任何"重编译对照实验"在未剔计时列前都不能作为语义分歧的证据。(同类早期条目:2026-08-27"墙钟列"、2026-09-28"字节级 diff 三分诊"——本条新增两点:计时以**字段**形式嵌在每个数据行内;报分歧前先按列名做字段级对齐。)
 ## AR Integrator & Time Synchronization
 
 ### 2026-09-13: -m full 断言 `_ds>0` 根因是 live/backup H 评估器公式不一致，而非时间同步逻辑
@@ -290,6 +310,7 @@ for 1000/1002 "differences" until physical columns were compared selectively.
    - **gate/钳位交互**: `integrateToTime` 入口 sync 产生健康候选 0.144,但 ×3 复现性对 prev=0.796 判拒(5.5×)→ DEFER **盲目恢复 committed ds**(即垃圾值);`ds[0]` 已按它初始化,随后被接受的 0.144 只经 `min(ds[0], info.ds)` 进入——min 钳位保住垃圾 → 循环顶地板检查 abort。gate 的"restore 是安全的"假设只对"committed ds 都经过 gate"成立,被上一层违反。
 3. **Prevention rules**: (a) 估计器消费的每棵树必须处于"元素拟合与 slowdown 数据同一次刷新"的一致状态——任何 `generateBinaryTree`/元素 refit 之后、下一次 slowdown 重算之前,存在消费窗口就要么关窗(先 sync 再估),要么让估计器对未设状态免疫(`calcEffectivePeriod` 对 `period>=NUMERIC_FLOAT_MAX`/非有限回退 Kepler period;`calcSlowDownInnerBinary` 两个分支都设 period,κ=1 ⇒ P_eff=P_kep 语义不变);(b) 同一估计函数的调用点必须全数过 gate——新增绕 gate 的"方便调用"(如块前预提)就是给垃圾候选开后门,审计 ds 提交路径时 grep 全部 `calcDsAndStepOption` 调用点而不是只看 gate 内那一个;(c) DEFER-恢复与 `min()` 钳位不得保住连时间分辨率地板都过不了的 ds(×gt 后 dt < ulp 地板的 committed ds 在下次循环顶必 abort,恢复它等于延迟引爆);(d) 诊断插桩要用 env 门控(`getenv` 一次缓存)+ 极端值触发树 dump(每层 semi/ecc/sd_period/κ/peff/pin/pout),一次复跑即锁定毒层——本次 4 分钟复跑 + 三行算术(`period_prod/peff_min`)完成全部归因。
 4. **修复落地(2026-10-22,同日验证)**:最小方案(创建时估计恢复原始设计——git 考古 `a6ba155` 证实 hermite 的 ds 估计原本就在组创建处,循环内位置是 g-func 重构漂移;`initialIntegration` 全历史从未内含 ds 计算,无禁止放回的理由):(i) `getEffectivePeriod` 加 `ASSERT(period != NUMERIC_FLOAT_MAX)` tripwire;(ii) `calcSlowDownInnerBinary` else 分支 `semi>0` 补 period(双曲留默认给 ASSERT 执法);(iii) H4 循环每 block 无门估计删除(`#ifndef AR_SLOWDOWN_TREE` 保留——无 slowdown 状态可失配),首估移入 `AR::initialIntegration`(同时堵住组槽位复用继承旧组 `info.ds` 的隐患),驱动层重复估计移除。每 block 估计被有意放弃:ds 重估按 gate 设计本就是事件驱动,事件间由步内误差控制器+单向 valve 覆盖。**确定性验证法(snapshot 重启重现器)**:从 abort 前最后一个 snapshot(`-i 0` 二进制重启)重启,修复前二进制逐位复现 denormal abort(ds=9.64305e-312),修复后 exit 0——比重跑全程快两个量级且不受混沌分叉影响。全套验证:snapshot A/B、T8 22/22、N=1000 BTLogH 全程 t=30 干净完成,能量误差与同 IC 的 LogH 全程平价(1.1e-6/步 vs 2.5e-6/步)。5. **归因纪律(2026-10-22 晚,双重误判教训)**:对 N=1000 混沌团簇的"能量误差回归/磨步增加"做单次实现的跨二进制比较**不是有效归因**——同一缺陷类在不同轨迹上的表现方差远大于修复的真实效应(实测:同快照同轨迹重启 A/B 中,修复前二进制反而更糟 cum −12,502 vs −252,完全反转全程印象;另一次"F1 高 e 欠分辨"归因的灾难组经查全椭圆、与所疑改动零交集)。**Prevention rules**:(a) 混沌系统的修复效果归因必须用确定性重现器(单事件 snapshot 重启/dump 重放)或多种子统计,全程单跑对比只做线索不做结论;(b) 归因前先解剖"出问题的系统是什么"——打印其轨道根数、κ、层级结构,确认所疑改动的代码路径是否真的触碰它(全椭圆组 vs 双曲改动 = 零交集);(c) 混沌轨迹上 warnings/事件计数的大幅波动(0 vs 168)本身是轨迹方差的表现,需受控重启分离"状态决定"与"二进制决定"两种成因。
+
 ### 2026-10-28: 新增树走查必须对齐兄弟走查的退化态守卫——零质量成员是并合后的常规状态
 
 **Mistake**: BTLogH 默认化门禁（T9 replay9）首次暴露 ≥3 成员组内 BSE 并合状态：`processOuterNode` 对零质量成员（并合 ghost，留在组内直到 H4 解组，被 `generateBinaryTree` 挂到最外层）无守卫，`ASSERT(r_sep>0)` 在 r_sep==0 处 abort。历史 BTLogH 验证矩阵（N=1000 基准、T7/T8、功能冒烟）从未覆盖“组内并合”状态——功能 merger 案例的并合恰在 2 体组（不走 processOuterNode），纯属侥幸通过。
@@ -337,76 +358,9 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 验证必须先证“真的触发”（编译期诊断计数如 AR_ECC_AUTO_STEP_DIAG，或要求结果随参数必
 变），再下机制结论；③ 半径类门控（r<k·q）先算走廊宽度随 e 的标度，R(1−e)≳2 即
 全轨道被门控——需要 e 无关门时用相位门（cosE>cos dE，走廊固定 2dE/2π）。
+## Hermite Driver
 
-### 2026-12-18: 【`adaptive ds below time resolution` 有两种机制——星团 regime 的是组框架坐标的舍入地板，与 slowdown 无关】
-
-**Mistake**: 把 Hermite driver 里的 `adaptive ds below time resolution` abort 归到 slowdown（邻居列表为空 → pert_out = 0 → κ 取上限），并在 `-e 1e-10` 下反复重跑星团去找证据。
-
-**Root cause**: 逐步能量监视量 E_sd = ekin_sd + epot_sd − etot_sd_ref 用组的**绝对坐标**计算：一对近抛物线双星（a ~ 3–5e-5，e ≈ 0.99998–0.999996，近心点 r_p ~ 2e-10 … 6e-10，来自紧凑层级的偏心率激发）离组原点 |x| ~ 4e-4，相对距离在每次 drift 回写时带 ε|x|/r ~ 1e-10 … 1e-9 的相对舍入，与容差 1e-10 同量级；缩小 ds 不降低这个噪声，控制器在近心点把 ds 连降 6–8 个量级，dt = ds/gt 落到时间地板 4ε·max(|t|, |t_end|) 之下 → abort。判据：κ_root 强制为 1（`--slowdown-timescale-max 1e-6`）时 seed 3 / 5 仍在第一块 abort；无扰动体的孤立复现在根 slowdown 开 / 关两种设置下 abort 时刻相同；30 位 MPFR 构建同 IC 零次控制器干预；CM 框架的 AR driver 同 IC 不 abort（那里地板只有 2ε）；seed 5 的 abort 组所有节点 κ = 1、pert_out = 0，误差停在 1.0–2.2 × 容差、不随 ds 下降。另一种机制才是 slowdown 的：`--slowdown-ref` 极小 + `--slowdown-timescale-max` 极大时（论文 cap 约定），无邻居的组 κ_root = timescale/period 取到 ~1e13（2026-11-18 条、BUG note 的签名：gt_drift_inv ~ −1e-11、time = 0）；按设计 BLogH 的 ds 估计对根节点用真实周期、κ_root 不拉长 ds（`calcEffectivePeriod` 对叶子用各自的内层 κ，根节点的 κ_root·P_out 只作为最快层级的候选、κ_root ≥ 1 时永不是最小；扰动只经 `calcPertScale` 调制）——T5 里 κ_root = 20.8 与 κ_root = 1 的 ds 相同、slowdown frame 里都是每个内轨 17.6 步；不同的是重启后首步的误差（570 对 3.6 × 容差），这是尚未归因的重启效应而不是欠分辨（2026-12-20 更正，见下一条）。κ_root ~ 1e13 的论文 cap regime 本次没有重测。
-
-**Prevention rule**: ① 见到该 abort 先读 abort 行与末段 `Large_energy_error` 再动 slowdown：κ 全为 1 且 `err/max` 钉在 1–3、ds 已降 6 个量级以上 = 舍入地板；κ ~ 1e13、gt ~ 1e-11 或为负 = κ 上限机制；② 容差 1e-10 配组框架双精度坐标在 |x|/r_p ≳ 5e5 的近心点不可达，控制器需要舍入地板 floor = C·ε·max_ij (U_ij/E_scale)(|x_i|+|x_j|)/r_ij，用 max(|ΔE_sd|/E − floor, 0) 对容差（2026-12-18 已实现：`calcEnergyRoundoffFloor`，机制与验证见 `docs/ar-controller-roundoff-floor_notes.md`，回归在单元测试 S12；实现时实测到两条设计约束：恢复 / 放大 ds 的比值必须留在原始误差上——用扣减后的误差会让控制器把有效容差放宽到地板（S6_s1 t = 0.05：|dE/E0| 2.3e-5 对 9.8e-7）；粒子坐标必须下标访问，PeTar 的 `pos` 是 `F64vec`）；③ 诊断顺序 = 先做秒级最小复现（三体 + 一条近抛物线双星），再做 MPFR / CM 框架对照，星团级重跑放最后；④ `-e 1e-8` 的“恢复”run 不是出路：星团里 1e-3 量级的离散能量跃迁（seed 2 t ≈ 1.24：2.5e-3；seed 7 t ∈ (5, 9)：1.6e-2）在默认容差下同样出现，来自 Hermite 侧的时间步系数而不是 AR 容差——seed 2 把 `--eta-4th` 从 0.1 收到 0.01 后 t ≈ 1.24 的跃迁消失（−8.8e-5 → +6e-6 一带），但别处又出现 ~5e-4 的跃迁（`--eta-2nd` 1e-4 时更差）；默认 η 下总能量误差对判据比较没有分辨力；⑤ abort 修好之后先看它掩着的东西：修复后的 seed 1 / 4 立刻显出 1.3e-4 … 1.8e-4 的能量跃迁（t = 2.0 … 4.5，组内粒子能量 `dE_SD`）。区分“跃迁是不是地板造成的”的办法是插桩构建逐个打印 floor-limited 步、按输出区间（stderr 的 `CM:` 标记）对齐统计：seed 1 的 706 个 floor-limited 步集中在 t = 1.16–1.19 和 1.91–1.94，跃迁区间内为 0，且 700 步的那段能量是平的——跃迁属于控制器重启后大误差被接受的那一类（区间内每 0.03 时间单位 2e4–6e4 次干预、误差达 7e4 × 容差），归计划条目 1a。⑥ 控制器“一次缩减后即接受”的规则（`check_flag=false` 路径）实测：seed 1 前 2.4 时间单位里 6.2e5 个重做步带着超容差的误差被直接保留（中位 2.1×、90% 7×、99% 21×、最大 377×；floor/tol ≤ 0.28，与地板无关）——有效逐步控制其实是名义容差的 2–20 倍，评估任何控制器改动都先拿这个口径当基线（见 `docs/ar-controller-roundoff-floor_notes.md` §6）。
-
-### 2026-12-20: 【κ_root 与内层 κ 的机制不同——BLogH 的 ds 对根节点用真实周期，分辨率要在 slowdown frame 里数】
-
-**Mistake**: 把 T5 里“κ_root = 20.8 时每个物理内轨 0.83 步、重启后首步误差 570 × 容差（κ_root = 1 时 17.6 步、3.6 ×）”读成“κ_root 不进 ds 估计器 → 首步欠分辨 κ_root 倍”，并一度提议把 κ_root 加进估计器——这正是 2026-09-14 条（LogH sum gauge 误乘 κ，85bb681）已经更正过的那类设计错误。
-
-**Root cause**: (1) 在物理时间里数步数：0.83 步/物理内轨就是 17.6 步/slowdown-frame 内轨（后者被 κ_root 拉长），分辨率按设计是名义值；(2) 没有对着 `information.h` 核对估计器就下结论：`calcEffectivePeriod` 对叶子和内节点各用**自己那一层**的 κ（叶子的 P·κ 是 BLogH 论文基线），根节点的 κ_root·P_out 只作为“最快层级”的候选进入 `P_eff_min`（κ_root ≥ 1 时永不是最小），扰动只经 `calcPertScale` 调制 ds——根 slowdown 由 Hermite 扰动决定，它只拉长物理时间步，不改变 ds，代码与设计一致；(3) 首步误差变大发生在 ds 相同、slowdown-frame 步相同的前提下，所以它不是分辨率问题，而是重启（再入）时与 κ_root ≠ 1 有关的某个环节，尚未归因。
-
-**Prevention rule**: ① 凡是把什么归因到 κ 对 ds 的影响，先读 `calcEffectivePeriod` / `calcBLogHDsIter` / `multiplyDsByNodePotentials` / `calcPertScale`，写明哪个 κ（叶 / 内节点 / 根）从哪里进入；ds 必须用真实周期，不能让 κ_root 拉长步长；② 分辨率在 slowdown frame 里数（步 / (κ·P)），不在物理时间里数；③ κ_root > 1 时首步误差更大，在测清楚之前只能叫“重启效应”，不能叫欠分辨，更不能据此改估计器。
-
-## Documentation & Units
-
-### 2026-09-17: `G` 常量规则在 SKILL 内部自相矛盾——单位制静默出错风险
-
-**Mistake**: `SKILL.md` 的 Non-Negotiable Rules 要求"使用 `G_MSUN_PC_MYR = 0.00449830997959438`"，而同文件的选项表与 Common Pitfalls 写"`-G` 默认 1.0（Henon），需确认"。两处并列时，agent 在 Msun/pc/Myr 场景可能直接套用 0.004498（正确），但在 Henon 场景也可能沿用它（错误）；更危险的是 `-G` 与 `-u` 不一致时 SDAR 不报错，只静默给出错误的能量与轨道。同一文件内的配置审计（2026-09-17）才发现。
-
-**Root cause**: 规则按"写作时最方便的角度"分散落笔——Non-Negotiable 层从"该用什么值"表述（只列出一个值），选项表层从"默认值是什么"表述（列出另一个值），两个片段各自孤立看都正确，从未被并列对照过。
-
-**Prevention rule**: 涉及单位制的常量必须写成"合法值集合 + 必须与运行一致"的单一声明，而不是若干各自正确的片段。现行口径：`-G` 只有两个合法值 —— `G_HENON = 1.0`（unscaled / Henon 单位，C++ 默认）与 `G_MSUN_PC_MYR = 0.00449830997959438`（`-u 4`，Msun/pc/Myr）；C++ 运行与 Python 分析必须一致，否则结果静默错误。配置文件审计时，应专门对照"同一常量在不同章节的取值"。
-
-### 2026-10-25: 归档=蒸馏到 lessons/owning note——plan 不设 Closed 记录区,完成项至多留一行指针(多次违反后明文固化)
-
-**Mistake**: 归档操作连续三次(item 5 2026-10-22、item 4 2026-10-23、item 4/6 2026-10-25)把完整完成记录(根因/验证数字/否决理由)写进 plan 的 "Closed items" 区——违反 "plan 只放 open items + 指针" 规则;用户多次纠正后仍再犯,本次明文固化。
-
-**Root cause**: 把"归档"误读为"在 plan 里把条目标记 closed 并留档",而规则的语义是**内容搬家**:完成记录的唯一合法居所是 lessons(预防/错误形状)或 owning reference note(机制/实现形状),plan 侧只剩指针。"closed 但留在 plan"既违反单一权威位置,又让常读文件持续膨胀。
-
-**Prevention rule**: 关闭 plan 条目的动作序列:(1) 内容判形——Mistake/Root cause/Prevention 形状 → lessons;机制/实现/验证记录形状 → owning reference note;(2) 蒸馏完成、交叉引用补齐后,plan 中该条目至多保留一行指针(目标 note 路径+节号);(3) 不创建/不维护 "Closed items" 记录区。自查:归档 diff 里 plan 的净变化应接近"删多增一"。
-
----
-
-## Python Tools
-
-### 2026-09-27: `readArray` 列数不匹配从 warning 改为抛错——列过剩静默丢列与列不足裸 IndexError 都是坑
-
-**Mistake**: `DictNpArrayMix.readArray`（`tools/base.py`）在列数不匹配时只 `warnings.warn` 后继续执行：列不足时随后在 `_dat[:,icol]` 抛出无上下文的 `IndexError`（PeTar Pal5 会话读 2021 年 `data.status` 的直接崩溃点）；列过剩时静默丢弃多余列、不报任何错——错误的 reader kwargs（如 `external_mode` 选错导致中段插列）可产生静默错位数据，比崩溃更危险。
-
-**Root cause**: 校验失败路径只照顾了"可能是有意的超宽读取"这一善意情形，未评估两种真实失败模式的下游后果；且 warning 文本不含类名与 reader 实际 kwargs，用户/agent 无法自助诊断（按文档穷举 kwargs 也试不到版本相关的 `spin_3d`）。
-
-**Prevention rule**: 现行为：`ncol_check=True`（默认）且不匹配时抛 `ValueError`，消息含类名、文件列数、类列数+offset、reader initargs 与 legacy 提示（pre-2024-12 输出用 `spin_3d=False`）；有意读取列子集时先精确宽度切片或传 `ncol_check=False`（嵌套 readArray 本就传 False，不受影响）。通用规则：数据布局校验失败应默认 fail fast，"宽容继续"必须显式 opt-in。
-
-### 2026-09-27: `fromfile` 字节错位默认抛错（实装 strict_mismatch）+ `loadtxt` 二进制检测——文档曾引用未实现的参数
-
-**Mistake**: `fromfile` 对文件字节数与 dtype itemsize 不对齐只 `warnings.warn` 后继续：PeTar Pal5 管线漏 `-i bse` 时错位数据传导成 NaN → `np.histogram` "bins must increase monotonically"，崩溃点距根因三层；`loadtxt` 读二进制 `data.core` 抛裸 `UnicodeDecodeError`。且 PeTar patterns 文档早已写了 `strict_mismatch=False`（DSM interrupt 尾部填充场景），但该参数在代码中从未存在。
-
-**Root cause**: 与 readArray 同类的"校验失败宽容继续"；文档先行描述了计划中的参数而未实现，形成 doc-code 脱节。
-
-**Prevention rule**: `fromfile` 现默认 `strict_mismatch=True`：错位抛 `ValueError`（类名、字节数、itemsize、reader initargs、kwargs 提示）；已知填充/截断文件（DSM `data.interrupt`、petar.data 崩溃恢复 partial）显式传 `False` 读完整记录。`loadtxt` 捕获 `UnicodeDecodeError` 转为明确 `ValueError`（提示改用 fromfile）。新增文档参数必须同 change 实装，否则在文档显式标注"未实现"。
-
-### 2026-09-28: NaN 能量误差断言把可自愈瞬态当致命错误——双曲俯冲 + 过期 ds 一步打出 15% 能量误差
-
-**Mistake**: PeTar 开启 HARD_DEBUG 后 functional `std` 用例（双并合 IC，-u 1，-b 4）死于 `ASSERT(!ISNAN(integration_error_rel_abs))`（第 1 个区间内）。gdb 定位：组是 BSE 踢后的**双曲近距飞越**（etot>0，semi<0），`info.ds=0.0331` 是上个宽轨道时代的值、对该俯冲过大 ~40×：单个组合步穿越近心点，TTL gauge 反复变号（time_table 正负振荡 ±1.5e-8），单步能量误差 15% → `ekin_(1.98e7) < etot_ref_(2.14e7)` → LogH 型 `H = calcH(ekin-etot_ref, epot) = log(负) = NaN`。断言位于控制器回滚分支**之前**，且 NaN 参与的比较恒为 false——控制器本可 restore+减半自愈（负 dt 分支正是干这个的），却被断言抢先 abort。
-
-**Root cause**: H 用 LogH 形式评估 gauge 域（要求 ekin−etot_ref>0），但单步大误差可把它推出定义域；"H 为 NaN"≠"状态损坏"——备份完好、误差是单步截断误差。另记两条 gdb/单位教训：(a) 函数**入口行**的条件断点在序言中评估 `this`，条件永假——本次四个 watchpoint 实验因此全部无效，必须在序言后（如 `dt_full` 行）设断点；(b) PeTar `-u 1` 是 galactic 单位 **G=4.498e-3** 而非 G=1——推 epot 数值/符号前先确认 G，本次因单位误判绕了远路（`epot=-1.6e6 @ r=2.8e-7` 在 G=4.5e-3 下完全正确）。
-
-**Prevention rule**: NaN 能量误差改为恢复分支：restore 备份 + ds 减半重试（与负 dt 分支同构），终止仍交给 ds 地板/下溢与 step_count_max abort；真损坏（持续 NaN）会几何级减 ds 触发兜底。修复验证：该用例完整跑通 t=10、累计相对能量误差 4.4e-9、零断言；ar.logh.ttl.sd.cm 与 hermite 冒烟回归逐位不变。判据设计规则：**"检测量出定义域"类断言（NaN/log 域）必须先问状态是否可回滚**——备份完好时应走恢复路径而非 abort。
-
-### 2026-09-28: SN 踢后双曲对的 ds 双重失配——中断路径丢失 ds 重估（重构回归）+ 能量标度 p_eff 低估飞越时标 2.4e5 倍
-
-**Mistake**: 应用户要求补齐"BSE 事件后 ds 更新"。实施中发现两处独立缺陷叠加成步数爆炸（functional std 用例单区间 2.3M/11.3M 步，两个构建相同=既有问题）：(1) 881abf3 重构把中断路径的无条件 ds 重估（非 slowdown 分支保留的 `calcDsAndStepOption`）换成了 dg 门控——但 SN 速度踢不改变瞬时势能（dg≈0），门不触发，ds 留在事件前的宽轨道时代；(2) 双曲 p_eff 用能量标度 `2π√(|a|³/GM)`——高能掠射在 r≫|a| 处观测时低估穿越时标 ~(r/|a|)^1.5（实测 2.4e5 倍），osculating q 对近径向速度数值敏感（拟合 q=5e-12 vs 实际 r_min=2.8e-7）；再叠加 2 粒子组 `fix_step_option=later` 禁止 ds 恢复 → 近心点分辨率 ds（~1e-11）冻结整个区间，出腿以 dt~1e-12 爬行。
-
-**Root cause**: ds 是"epoch 不变量"的设计对双曲一次性飞越不成立——近心点与出入腿的时标差可达 1e6；"两体一开始定步长然后固定"的语义只对椭圆双星正确。中断路径的 ds 重估在 slowdown 重构中回归丢失，说明该重构时未对照非 slowdown 分支的事件语义做等价审计。
-
-**Prevention rule**: (1) 中断路径恢复 ds 重估：每次中断事件做廉价 O(N) 估算（刷新 ds_est_prev），提交只走单向 >2× 缩减门（`ds_candidate<0.5*ds_bk`），小幅变化/增长不动 committed ds——事件频繁也不抖动；(2) 双曲 p_eff 以当前成员间距的穿越时标 `2r/v` 为下限；(3) 双曲根的 2 粒子组 `fix_step_option=none`（椭圆双星保持 later）——允许近心点后恢复/增长 ds。验收：functional std 用例分钟级→1.27s、零步数爆炸警告、能量 4e-9；ar/hermite 椭圆冒烟逐位不变。性能问题先测再改：本例"每次 interrupt 检查"本身零可测开销（改动前后步数逐位相同），瓶颈全部在既有双曲失配。
+Standalone-driver lessons: initialisation, checkpoints, block-step and time-step guards, palindrome/time-symmetry campaigns, run comparison methods. The group-criterion campaign lives in the next category.
 
 ### 2026-09-29: hermite 单机驱动 0 组初始化崩溃 + 输出时间分段重置——回文测试两坑
 
@@ -487,6 +441,242 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 **Fix**: 把界限移入 calcBlockDt2nd/4th 内部:仅当 `s0==acc0_offset_sq || s1==0.0`(准则无力度尺度)时,dt_ref 用 `max(eta_4th·r_limit/|v|, dt_min)` 替代 NUMERIC_FLOAT_MAX;调用点恢复原算法签名(vel/r_limit 作模板参数传入,兼容 PS::F64vec)。力驱动的 sub-dt_min 需求仍按策略 abort。验证:note 复现器干净(−3e-12);T3 10/10 计数器逐位不变;T1 si00 与旧版逐位相同;**T1 crossfull_r015_si07(最粗 dt 端点,458e-461e 在 LWLaptop 全崩)两族均确定性通过**——机制:粗 dt 交界后的伪轨道在关键步出现精确零加权力,458e 无限制→dt_max 跳步落上碰撞航线,门控版以 eta·r_in/|v| 尺度解析接近段。
 
 **Prevention rule**: ① 几何类 dt 界限只应填补充准则失效的退化分支,不得无条件叠加——先问"准则在该状态有没有力度尺度";② 安装二进制按 configure 族覆盖:一次 `make install` 只装当前族,跨族验证前必须逐族重装(本次 T1 non64b 首轮用了旧安装件假失败);③ 端点悬崖的 FP 敏感结论要保留"策略改动可移动悬崖位置"的开放性——语义修复需单变量对照(同机同编译器只改源码)确认。
+## Group Switching Criterion
+
+The tidal-strength group-switch campaign (from 2026-12-17): criterion design and jurisdiction, calibration regimes, cluster ICs and test benches, diagnostics cleanup, representation-choice findings (plan: docs/h4-group-switch-tidal-criterion-plan.md).
+
+### 2026-12-17: 【组切换 v1：索引口径与“同值预测态”测试盲区】新辅助函数把 group 伴侣的索引二次加 offset——单元测试全绿，驱动 force-split 冒烟才 abort；逐次评估的 trace 刷 3.8e6 行
+
+**Mistake**: 为“同一时刻状态”新增的 `groupSwitchPartnerState`（`src/Hermite/hermite_integrator.h`）对 group 伴侣取 `pred_[_j+index_offset_group_]`，而调用方传入的 `_j` 对 group 已是 `slot+offset`——伴侣是“本块未步进”的 group 时 `List<Particle>::operator[]` 越界 abort。单元测试 93/93 全过：用例里的 group 伴侣都是本块刚步进（走存储态分支）；“未步进伴侣”用例只把 `cm.time` 拨回，改不了私有的 `pred_`，预测态与存储态逐位相同——只证明了分支被走到。第二坑：对每个分层决定打 `GS:` trace，而被否决的候选在每个块步都被重评——force-split 冒烟 120 s 打出 3.8e6 行并超时，一度被误读为“split 表示下运行极慢”。
+
+**Root cause**: Hermite 层有两套索引（single 原索引 / group `slot+offset`），新函数把“判断是 single 还是 group 的口径”与“取数据的口径”混用；测试只覆盖了便宜的状态（伴侣刚步进）；trace 按“评估”而非“状态变化”设计。
+
+**Prevention rule**: ① 新增按索引取状态的辅助函数，测试矩阵必须覆盖 {single, group} 伴侣 × {本块已步进, 未步进} 四格，且未步进的一格要让 `pred_` 与存储态**不同**（走一步积分或给测试钩子）——“预测态=存储态”的测试只证明分支被走到；② 委托长 campaign 前先跑一次带强制覆盖（force split / force merge）的驱动冒烟，出错用 `gdb -batch -ex run -ex bt`（本次 2 条命令定位，比回传子代理再往返快一个量级）；③ 诊断 trace 只打状态变化（形成/拆开），对每步重评的否决做边沿触发或按外轨周期限频；④ force-split 把紧致三体（外轨近心点仅 ~3× 内双星远点距）强行拆开会让 split 表示病态（2e6 行 `Large_energy_error`）——这是判据应当合并的证据，不是运行故障。
+
+### 2026-12-17: 【hermite 回归 campaign 的环境坑】ustabquin 输入缺尾组行、sidecar 写在输入旁、`make install` 被 mpfrc 阻塞、PeTar 构建目录在仓库根
+
+**Mistake**: 委托子代理做 mode-0 逐位回归时连环四个环境坑，各耗一轮往返：(1) `~/localdata/SDAR_BLogH/ustabquin` 无尾随组配置行，新旧二进制都在 `readGroupConfigureAscii` 断言 abort；(2) Hermite 把 `.par/.meta/.last` 写在**输入路径旁**，直接跑 `sample/input/triple.stable.lowm3` 会污染 `sample/input`；(3) `make -C sample/Hermite install` 依赖全部目标，被存量 `hermite.mpfrc` 构建失败阻塞，装不了；(4) `make -C PeTar/build` 无 Makefile（配置过的 Makefile 在 PeTar 根）。
+
+**Root cause**: 单机驱动的输入约定（必须带组行，即使是 `0`）只记在 2026-09-29 条目里，存量数据文件未按此修；sidecar 文件名取自输入路径；install 目标与 mpfrc 目标捆绑；PeTar 的 `build/` 只放产物。
+
+**Prevention rule**: ① 回归用例一律跑**输入的 scratch 拷贝**（缺尾行就补 `0`），不直接跑 `sample/input` 与 `~/localdata` 的原件；② 需要安装时按单目标装（`install -m 755 build/hermite build/hermite.btlogh ~/bin/`），或先修 mpfrc；③ PeTar 编译检查用 `make -C /home/lwang/code/PeTar -j8`（仓库根），`build/` 不是构建目录；④ 子代理 brief 里预先写明这三条，省一轮往返。
+
+### 2026-12-17: 【bench 工具只验证了“我用过的路径”】空过滤器下管道上游 EPIPE、chatter 用例前提从未成立、计时 run 的 stderr 走管道吃掉 30% sy、崩溃证据随目录被删
+
+**Mistake**: (1) `sample/test/group_switch_bench.sh` 的 case 过滤写成 `{ [ -z "$FILTER" ] || grep ...; } > jobs.tsv`，只用带 `--filter` 的 pilot 验证过；正式发起时空过滤分支不读 stdin，`set -o pipefail` 下上游 python/awk 收到 EPIPE，脚本在 `nohup` 之前中止（子代理的发起检查发现）。(2) ts6a/ts6c 两个 chatter 用例（设计前提：近心点在 r_crit 内、远心点在外 → 每条外轨两次跃迁）取 `q = q_from_r(9e-6)` = 0.09 ≫ r_crit = 2.4e-3，全程 0 次 form/break，分析表照常输出 "0 / 0" 而无告警；另一处心算周期把 a³ 算错 3 个量级，步数与耗时预估全错。(3) 星团计时变体的 stderr 经管道交给 awk 过滤 `Large_energy_error`：每个 run 多一个吃 CPU 的 awk，`top` 的 sy 占 ~30%，load 45 > 32 核——墙钟比（m1/m0）被管道开销污染，只能杀掉重启。(4) 第一次星团 launch 里 seed 3 的两个 mode-0 run 以 exit 134 结束（`Error! adaptive ds below time resolution in integrateToTime: ds=1.8485e-17 dt(one step)=1.68147e-18 dt_step_floor=2.55465e-18 gt_drift_inv=10.9934 time=0.00287078 ... step_count=1292`，`Large_energy_error_total` 1.7e6）。我把报错里的 `time=0.00287` 当成物理时间，于是：重启 campaign 前删掉了这两个 run 目录；随后用 `-t 0.005` 与 300 s 超时重跑 14 次“全部正常”，一度写成“不可复现、原因未明”。实际该时间是周期性时间原点平移后的**内部时钟**（物理时间 = `Time + Time_offset`，报错发生在 t=4 的输出之后，物理时间 ≈ 4.0029），重跑根本没跑到那里；重启后的 campaign 在同一物理时刻、同一数值逐位复现（mode 0 的 plain 与 audit、mode 1 皆崩），触发态是 4 粒子组里一条 e = 0.999995 的轨道近心点穿越——属于用户未决的 `adaptive ds` bug。(5) 想用 t=4 的 checkpoint 快速复现时凭记忆写成 `-c <ckpt>`：`-c` 只是 checkpoint **文件名**，结果从 t=0 起跑了一个全新 run（6 分钟、0.5 GB stderr 后才发现行时间不对）；正确写法是 `-l` 且 checkpoint 作为位置参数。而该 checkpoint 重启后在 `HERMITE_DEBUG` 断言 `sortDtAndSelectActParticle`（driver 在 `initialIntegration()` 排序之后才恢复保存的 `dt`；HEAD 二进制相同，既有的重启路径问题），所以复现手段只剩从 IC 完整重跑（约 11 min）。(6) isolated（10 worker）与星团（32 run）两个 campaign 并发，load ≈ 47 > 32 核：配对墙钟比仍可比较，但绝对墙钟被高估。(7) 给运行中的 campaign 换 launcher（`jobs.sh` 改为原子认领 + 等待进行中的 run）时只 kill 了 `bash jobs.sh`，子进程 `xargs` 继续用旧版 `run_one`（`mkdir -p`，不认领）派发；新版等待循环里的 `$CLAIM_WAIT` 也没有随 `export -f run_one` 进入子 shell（非导出变量为空，`[ 0 -lt ]` 直接为假），“等待进行中的 run” 实际是“立即接管”。两套 launcher 各起一个进程写同一个 `out.log`，7 个 run 的输出交错，靠 `claims.log` 与 `exit 143` 才定位并删除重跑；手工测试是在同一 shell 的子 shell 里调用 `run_one`（变量可见），没有暴露问题。(8) `sample/Hermite/Makefile` 默认定义 `AR_COLLECT_DS_MODIFY_INFO`：每条 AR 步长控制器告警经 `std::cerr`（unitbuf，逐 `<<` flush）打出，N = 500 星团一个 run 5.6e7 行；seed 1 前 2 个时间单位 85 万行、占墙钟 1/3（去掉该旗标重建后 270 s → 179 s，表格逐位相同）。audit 变体的 stderr 又走管道交给 awk：步数与 plain 逐列相同，`prof_AR` 却 4785 s → 10259 s（2–5×，写端被过滤端阻塞），14 个 run 跑 3.5 h 还剩一半以上；我先把“audit 慢”猜成 `calcEnergySlowDown`，看了 `prof_adjust`（337 s 对 268 s）才排除。(9) 停星团 campaign 时用 `pkill -f 'hermite.btlogh -t 100'`：k1d 的 ts4g 命令行恰是 `-t 2600.76` 才幸免——按命令行片段匹配会误伤任何 `-t 100.x` 的其他 campaign。(10) bench 的 `--filter` 作用于“名称<TAB>命令”整行，带 `$` 锚点的名称正则匹配 0 行，`set -e` 下脚本在 grep 处静默退出，只剩空的 `jobs.tsv`。
+
+**Root cause**: 工具按“我用过的方式”验证，默认路径（空过滤）与设计路径（计时 run 不应有 stderr 管道）从未各跑一次；分析脚本对“测试前提不成立”（跃迁 0 次、事件数 0）没有显式告警；失败 run 的目录被当成普通临时文件清理。另一个顺手踩到的口径坑：`N_SD` 是 AR 积分器个数（一个双星与一个合并三体都是 1），不能当“组数”用于判定 split/merge。
+
+**Prevention rule**: ① runner 的每条代码路径（空过滤 / 有过滤 / `--plan-only` / 真跑 / 各 suite）发起前各验证一次；过滤段必须无条件消费 stdin（先落 `jobs.all.tsv` 再 `grep` 或 `mv`）。② 每个用例在 `case.json` 里写可执行的前提（如最少跃迁数），分析脚本逐用例断言并打 `PREMISE FAIL`；pilot 覆盖每个用例族至少 1 例并核对事件数。③ 周期、步数、耗时一律用代码算（`period()`），不在脑内做 a³。④ 计时 run 的 stderr 直接丢弃或写文件，不过管道；发起后看 `top` 的 us/sy 与忙进程清单（`ps -eo pcpu,comm --sort=-pcpu`）。⑤ 清理 campaign 目录前先归档所有 `exit != 0` 的 run 目录（整目录打包）——`adaptive ds` 崩溃属于用户的未决 bug，复现日志本身就是证据。⑥ 判定表示用“≥3 成员组的 formation 事件数”，不用 `N_SD`。⑦ 读 abort 报错里的时间先对照 `out.log` 最后一行的物理时间（`Time + Time_offset`）：报错打印的是原点平移后的内部时钟；“短跑不复现”不构成证据，除非短跑越过了报错的物理时刻。⑧ 重启/续跑命令先看 `-h`（本 driver：`-l` + checkpoint 作为位置参数；`-c` 仅命名 checkpoint），发起后核对第一行输出的物理时间与 `Time_offset`。⑨ 发起多个 campaign 前把并发进程数加总（worker 数 + run 数）≤ 物理核数，否则计时类 run 的绝对墙钟不可用，只能报配对比。⑩ `export -f` 导出的函数在子 shell 里只能看到导出的变量：函数依赖的变量一律 `export`，并在函数内写成 `${VAR:-默认}`。⑪ 替换 launcher 时核对进程树（`ps -eo pid,ppid,args | grep '[x]args'`），`jobs.sh` 与其 `xargs` 一并结束；等待/认领分支要用一个真实在跑的 run 加第二个 launcher 来验证（出现 `sleep` 等待进程，同一目录只有一个 hermite），手工造的“进行中目录”不算。⑫ 分析脚本带输出完整性检查（记录时间严格单调且等间隔；两个进程交错写入表现为重复/倒退的时间或残行）。⑬ 计时 run 用不带 `AR_COLLECT_DS_MODIFY_INFO` 的构建（`hermite.btlogh.quiet`：`sample/Hermite/Makefile` 的旗标去掉这一个 `-D`；PeTar 构建本来就不带它），同一组 m0/m1 配对必须同一构建；audit 的 stderr 写文件、跑完再过滤；对比 plain 与 audit 的步数列（应相同）和 `prof_AR`，差出倍数就是 I/O 而不是测量开销。⑭ 结束 campaign 一律按 PID：从 `/proc/<pid>/cwd` 取运行目录筛选后再 kill（`for p in $(pgrep -x hermite.btlogh); do readlink /proc/$p/cwd; done`），不用命令行片段匹配。⑮ 对 Tab 分隔行过滤不要用 `$` 锚点（名称后是 `<TAB>`），用 `[[:space:]]` 收尾；发起后核对 `jobs.tsv` 行数与 “launched” 行。⑯ 队列的 order 文件必须是**整行**（name<TAB>input<TAB>cmd：`awk -F'\t' '/…/ {print}'`），`run_one` 拿的是整行；只写 name 的 order 让每个 run 在 1 秒内 `cp: cannot stat ''` 后以 `done` 结束（ts7v3 第一次发射，10 个 run）——发起后 1 分钟核对首个 run 目录（有 `input.dat`、`out.log` 在增长）。临时 watcher / 队列脚本把 workdir 写成参数，不把路径硬编码在脚本里（v2 的 watcher 差点对 v3 的目录空转）。
+
+### 2026-12-17: 【孤立多体组被整体时间膨胀——根节点 slowdown 因子 = t_end/P_out】merge 表示只走了 1 条外轨、KL 周期消失，而能量误差看起来“与论文一致”
+
+**Mistake**: (1) 孤立 suite 的 merge / auto / legacy 表示在 Hermite driver 里默认带根节点 slowdown：`SlowDown::calcSlowDownFactor` 在 `pert_out == 0` 时取 κ = timescale_max/P（与 `--slowdown-ref` 无关），driver 默认 `timescale_max = time-end`，于是 κ_root = t_end/P_out（十轨测试 = 10，KL 四体 155，slowdown 测试系统 3725）。嵌套 slowdown 把整个组（内轨 + 外轨）同比例放慢：merge 实际只经历约 1 条外轨，split（两个双星组，κ = 1）走满 10 条。ts2/ts3 的 ε_merge 与论文只差 ≤ 1.5×（κ=10 的 1 条轨道对 κ=1 的 10 条轨道：9.9e-11 对 1.5e-10、3.9e-9 对 4.6e-9），被当成“配置正确”的证据；直到 KL 四体群的内轨偏心率全程恒为 0.900000（稠密输出：0.008 时间单位内 0 次近心点通过）才暴露。(2) 同一源码、同一 IC：AR driver 的根 κ = 1（`applyStableCheckAndSlowDown` 走 apo ≥ r_break_crit 分支），Hermite driver 为 155——两个 driver 的“κ=1”不是一回事。(3) e-auto-step 的证据原本取自 `auto_eas`，而两个 KL 型用例 auto 都判 split，`auto_eas ≡ split`，等于没测。
+
+**Root cause**: 以为 `--slowdown-ref 1e-60` 就关闭了全部 slowdown，不知道 `pert_out == 0` 分支绕过 κ_ref；只用能量误差对照论文（对时间跨度不敏感），没有轨迹级检查（外轨近心点通过数、内轨偏心率演化）。
+
+**Prevention rule**: ① 孤立多体组一律显式 `--slowdown-timescale-max ≤ P_out`（`group_switch_ic.py` 已为每个用例写入 P_out/2：根因子 1，内层 slowdown 上限 P_out/(2 P_in)）；跨 driver 对比前先核对 `Group formation` 行的 `SD:` 字段。② 表示的正确性看轨迹而不只看误差：十轨测试的外轨近心点通过数应 ≈ 10，KL 系统的内轨 e 必须演化。③ e-auto-step 类“只在合并表示下生效”的选项，测试用例要用强制 merge 的变体（`merge_eas`）。④ 附带发现（待作者判断）：同一 KL 四体群在 κ_root = 1 时，Hermite driver 的 BTLogH 初始步长 0.37，AR driver（HEAD 同源码构建）为 0.0186；Hermite 侧 `-e 1e-4` 下每步都被能量控制器折半（61 万条 `Large_energy_error`）并最终出现 14–47% 的能量误差，`-e 1e-6` 下在 e → 0.99999 的近心点处以 `adaptive ds below time resolution`（gt_drift_inv ~ 1e11）abort——与星团 seed 3 的崩溃同族；复现：`/tmp/gs_klcheck/kl1g.dat`，`hermite.btlogh --g-func 1 --slowdown-timescale-max 0.35 -e 1e-6 ...`。
+
+### 2026-12-17: 【论文阈值表在目标 driver 里失准——S–B 边界随 N_s 与外轨偏心率移动、B–B 边界随 N_s 与 e_o 移动，必须在同一 driver 的网格上重新标定】
+
+**Mistake**: 把 BTLogH 论文 §4.4 的 S–B 边界 3e-7（N_s 无关、圆外轨）直接写进 Hermite driver 的表 v1。Hermite-driver 网格随后显示：(1) N_s = 64 / 128 时合并与拆分表示的交叉在 (9e-7, 2.7e-6)，比论文高一个网格——v1 在 9e-7 格判 merge，而 split 准 4–8×（64：4.8e-10 对 1.1e-10；128：9.4e-10 对 1.1e-10）；(2) 外轨 e_o ≥ 0.2 时合并三体带有近心点穿越造成的误差地板（N_s 32：2e-8 … 1.1e-7），交叉移到 (9e-6, 2.7e-5)，是圆轨的 ×50（ts4c，R = 9e-6、e_o 0.3–0.9：split 好 4–12×），N_s 64 / 128 为 ×3；e_o 在 0 与 0.2 之间没有测点。论文自己的 e_o 扫描（AR driver，S32）已提示“约一个量级”，但 v1 把 e_o 因子留成默认关闭的可选项——偏心外轨与 N_s ≥ 64 两类情形都把更差的表示判成 merge。(3) v1.1 只修了 S–B，B–B 仍照抄论文（1.6e-3 / 1.6e-5 / 5e-6）：N_s = 64 的单次实现网格非单调（2.7e-4 格 split 好 11×、9e-4 格 merge 好），按“交叉在 (9e-6, 2.7e-5)”读数；三个实现的重复网格（ts3r）给出 (2.7e-5, 9e-5)，即 S64 条目应为 4.9e-5（比论文高一格），而单次实现里 e_o 扫描在 N_s 64 给出一致的 4.9e-4（×10）。(4) B–B 的 e_o 因子同样没测：e_o = 0.2 交叉不变，e_o ≥ 0.3 移到 (9e-3, 2.7e-2)（×10，N_s 32），N_s 128 为 ×3.1——v1.1 在偏心 B–B 上把 split 好 5–20× 的格判成 merge。
+
+**Root cause**: 把“论文数值”当成 driver 无关的常数。论文扫描用 AR driver（Yoshida-6、η₄、无 Hermite 块步），Hermite driver 里合并组在每个 c.m. 块步着陆；边界是 ε_BT 与 ε_H4 两条曲线的交点，任一条随 N_s 或 e_o 改变斜率，交点就移动。
+
+**Prevention rule**: ① 阈值表只在与部署目标相同的 driver / 配置网格上标定（每个 N_s 一行，圆轨与偏心轨各一列，**每种类型各一套**），论文值只当先验；② 接入前至少各跑一组 N_s 与 e_o 的对照网格，交叉位置与先验差 ≥ 1 格就重标；③ 表的每个维度（N_s、e_o）都要有 driver 选项与单元测试断言（v1.2：`--group-switch-rc-sb32/64/128`、`-rc-bb32/64/128`、`-eo-g32/64/128`、`-eo-g-bb32/64/128`）；④ 没测到的区间（S–B 的 e_o ∈ (0, 0.2)、B–B 的 e_o ∈ (0.2, 0.3)、高阶类型的 e_o 因子）写成 open item，不用插值假装覆盖；⑤ 交叉附近 1–2 格内比值随实现跳变（B–B S64：2.7e-4 格 11×，重复网格里 4/4 个实现反向）：边界格的每个 R 值至少 3 个实现（轨道相位 / 内轨 e 不同），条目取重复网格的交叉；一次实现的网格只用来定位范围。
+
+### 2026-12-17: 【星团测试 IC 的候选必须落在边界两侧——先看普查再发射】两版 IC 都把 gate 要检验的那一侧做空了
+
+**Mistake**: (1) 星团基准 IC v1（层级占双星的 2%，a_in 3e-5 … 1e-4，f = q_o/r_apo,in = 2.5 … 60，e_o ∈ [0, 0.5]）：按判据口径算 R = (M_other/M_k)(r_apo,in/r_peri,o)³ = 0.5 f⁻³ ≥ 0.5 × 60⁻³ = 2.3e-4，而 S–B 的边界是 3e-7（偏心 1.5e-5）——**所有** S–B 候选都在 merge 侧，gate 一次也不会否决，v1 campaign 跑了 19 个 run 才发现“0 个 SB 候选被翻转”。(2) v2 改成“候选按构造落在边界附近”（f 绕边界取），但 B–B 的第二颗内双星取成“最紧 10× 更紧”：R_min 取的是**最紧**那颗双星上的潮汐（r_apo,k 小 → R_k 小），于是 43 个 B–B 候选里 40 个落在 split 侧——发射 6 分钟后看普查才发现，杀掉重发。两版都是先发射、后看普查。
+
+**Root cause**: IC 的参数范围按“物理上像星团”（a_in、f 的宽对数分布）取，没有按“检验判据”取：判据只在边界两侧各 1–2 格内才可能选错，范围再宽也只是把候选推到某一侧的远处。R_min 的 min 是对**每颗内双星各自的** r_apo,k 取的——第二颗双星越紧，R_min 越小，与“哪颗双星决定 f”无关。
+
+**Prevention rule**: ① 基准 IC 生成器必须输出普查（每类型：候选数、hierarchical 数、按当前表预期的 merge / split 数，`expect` 字段），发射前打印并要求每种类型两侧都 ≥ 3 个；② 候选按构造落在边界两侧：先从表中读边界 R_c(type, e_o)，反解 f = (0.5/R_c)^(1/3)（S–B）或 f = (R_c)^(1/3)ρ（B–B，ρ = r_apo,2/r_apo,1 ∈ [0.7, 1]），再在对数轴上取 ±0.17 dex；多颗内双星时取**可比宽度**（同一 e、0.7–1 倍），不要让其中一颗主导 R_min；③ 生成器每改一次就重算普查（`python3 - <<EOF` 读 JSON 的 `expect`），不要凭估计（v2 的估计“37% merge”没算 e_in 独立抽取把 r_apo 比值拉到 0.3 的影响，实际 7%）；④ 发射后第一分钟核对：某个 run 目录里应有 `input.dat` 且 `out.log` 在增长——name-only 的 order 行会让 run 在 1 秒内以 `done` 结束（见 bench 工具条 (11)）。
+
+### 2026-12-17: 【长 Hermite 块下合并 BTLogH 组的 AR 步长控制器极限环】去掉 dt_max 上限（x = ∞）后合并表示在每一格都更差
+
+**Mistake**: 论文说“H4 的误差就是 cap 的误差”，计划据此把“x = ∞（无 cap）”列为待测行，预期合并在更大范围内占优。实测相反：`--dt-max-power 0` 下合并 S–B 的 ε 为 1e-4 … 5e-2（split 处处更好；标准 cap 下合并 ε 3e-10），两个时间单位内 19880 条 `Large_energy_error`。
+
+**Root cause**: 合并三体组的 Hermite 块步长变成 ~1 个时间单位后，AR 的步长控制器在块内进入极限环：ds_init 0.00153 → 放大到 ~0.196 → 被能量控制器反复折半（“初始步永久减步”只对 step_count < 5 生效，之后是临时折半，随后又放大）。标准 cap（dt_max = P_in/3）下每次着陆都重置步长序列，极限环无法形成。与 KL 四体在 Hermite driver 里 ds_init 偏大 20× 的问题同族（上一条 κ_root 条目的附带发现）。
+
+**Prevention rule**: ① 合并 BTLogH 组依赖 Hermite cap 作为步长重置的节拍——“x = ∞”的坏结果不是表示的性质而是控制器的缺陷；修控制器（或给组加 `info.dt_limit`）之前，不能把无 cap 的结果当作表的输入，PeTar 迁移把它列为前置条件；② 任何“改一个运行参数后误差跨量级”的现象，先查控制器告警行数（`grep -c '^Large_energy_error'`）与 `ds_new/ds_init` 分布，再谈物理。
+
+### 2026-12-17: 【星团 (re)start 警告风暴——非分层少体组的 BTLogH ds 估计偏大】两种模式都有，是百分位能量离群与 `adaptive ds` abort 的来源
+
+**Mistake**: 星团基准里出现百分位量级的能量误差离群值（mode 0 seed 2 1.8e-2、mode 1 seed 7 3.5e-2，后者全程没有一次 gate 否决），seed 3 / 4 在两种模式下都以 `adaptive ds below time resolution` abort；一度在新判据里找原因。
+
+**Root cause**: 诊断 run（seed 7，1 分钟）的告警普查：18.7 万条控制器干预中 76% 发生在该组 (re)start 后的前 5 步，全部是“把 ds 降到 ds_init 以下”（从不放大），来自 2 / 3 / 4 成员的非分层少体组（两条可比的双星）——BTLogH 的 Kepler ds 估计对非分层组偏大，每次组重建都重复一遍。与判据无关：mode 0 / 1 都有，逐跃迁注入 |ΔE| ≤ 1e-9。
+
+**Prevention rule**: ① 星团里的大能量误差先按“告警行数 × 发生阶段（restart 后前 5 步）× 组成员数”普查，再归因到判据；② 判据的量度是逐跃迁注入（`GSA:` 行），能量误差终值混有控制器噪声；③ ds 估计对非分层组的保守化是一条待办的控制器修复项，列为 PeTar 迁移的前置条件之一。
+
+### 2026-12-18: 【孤立标定的 Hermite cap 约定不是生产 regime——两种表示的误差和成本都随着陆频率改变，表 v1.2 在星团里判反】
+
+**Mistake**: 表 v1–v1.2 全部在“论文 cap”约定下标定：`--dt-max-power` 取 ≤ P_min/3（合并组每三分之一内轨周期着陆一次）、`-e 1e-4`、10 条外轨。用它跑星团（IC v3，dt_max = 2⁻⁷ ≈ 1.5–16 P_out，默认 `-e` 1e-10）：前 3 个时间单位内 mode 1 的墙钟是 mode 0 的 5 倍（seed 2 到 t=1：m0 140 s、强制 merge 166 s、m1 722 s、强制 split 743 s），同一输出时刻的能量误差大 20–1700 倍（seed 6 t=1：6.3e-5 对 3.7e-8；seed 7：4.2e-4 对 9.3e-7；5 个可比 seed 里 4 个如此，seed 2 两者都有 ~1e-4 的共同来源）。孤立“长块”复测（dt_max = 8 P_out，80 P_out，同一 IC）：合并表示在 `-e 1e-4` 下误差 1e-2 … 0.5（S–B R = 2.7e-5：3.7e-2；内轨圆轨道的 ts4d：4.7e-1），`-e 1e-8` 下 2e-5 … 3e-4，`-e 1e-10` 下 |dE| 1e-6 … 6e-6，即 |dE/E0| 1.4e-8 … 1.5e-7（每次 2.6e5 … 1.6e6 次控制器干预，数十到数百秒；以上合并侧为 |dE| 绝对值，E0 = −52.9）；拆分表示的误差与 `-e` 无关（|dE|：e_in = 0.9 为 4e-5 … 7e-3，即 |dE/E0| 4e-7 … 1e-4；e_in = 0 为 3.3e-7，0 次干预，0.7 … 6 s）——与论文 cap 下“拆分好三个量级”的顺序相反（完整表 `/tmp/gs_lb10.md`）。合并组长块还有两种失控形态：时间失控（ts3_13 B–B R = 2.7e-3、`-e 1e-4`：451 s、2.9e8 步后输出记录在 t = 32 而非 t_end = 0.57；默认构建 150 s 内 time 到 4.25，单次 integrateToTime 2900 万步；ts2_15 S–B R = 2.7e-2、`-e 1e-10`：75 s 内 time 到 2.4 / 0.18）和控制器支配（ts3_04 B–B R = 9e-8：75 s 才到 t = 0.036 / 98）。
+
+**Root cause**: cap = P_min/3 让 AR 积分器每 0.3 P_in 就 (re)start 一次，步长序列不断重置，两种表示都被压到 1e-10，网格量到的是 restart 噪声；块一长，合并侧由控制器极限环（误差 ≈ 100 × 容差，见 2026-12-17 条）主导，拆分侧由“两次着陆之间扰动体冻结”的误差主导（不归能量控制器管），成本结构也反过来（下一条）。
+
+**Prevention rule**: ① 标定约定必须复现生产 regime 的着陆频率：dt_max 取若干倍 P_out（`GS_BLOCK_POUT=8`），容差用 driver 默认值，不是论文 cap；② 每个网格单元同时报 ε、控制器干预数和墙钟，只报 ε 的交叉不可信；③ 星团（或任何 dt_max ≫ P_out 的环境）才是验收测试，孤立网格只是定位；④ 内轨偏心率是拆分表示误差的主参数（长块里 e_in = 0 时拆分 6e-9、比合并好 16 倍；e_in = 0.9 时拆分 4e-7 … 1e-4、比合并差 30–1000 倍），网格要带 e_in 维度；⑤ 同一合并三体在 AR driver（11-04 构建，`-e 1e-10`）里 80 条外轨 1e-9、0 次干预，而 Hermite driver 的长块里 |dE| 5.7e-6（|dE/E0| 1.1e-7）、2.6e5 次干预——两个 driver 对同一 AR 积分器的初始步长就差 20×（2026-12-17 KL 条），控制器修复从 driver 层的 ds / 控制参数差异入手；⑥ 长块合并 run 的完整性检查加两条：末记录时间必须等于 t_end（不是更大——时间失控时 driver 只在全局时间越过 t_end 后才停，或跑到 2^k），以及“步数 / (t_end/P_in)”超出预期 10 倍即判为控制器支配；quiet 构建看不到 time，用默认构建短跑 60 s 看 `Large_energy_error: time` 的走向。
+
+
+**Update（2026-12-20）**: abort 修复（`c61cdc9`）后的干净复测确认反转不是 abort 造成的假象：ts7v4（7 seed × m0/m1、默认 `-e`、t = 0.5、单线程）14/14 全部完成，窗口内 max |dE/E0| m1/m0 = 2×–1e4×（m1 1.4e-4–3.4e-4 对 m0 1e-8–8.2e-5，seed 1/5/6 最差），m1 慢 1–10×；误差量级落在控制器事件尺度（1e-4 跃迁，条目 1a），此时比较测的是着陆频率 × 控制器噪声，不是表示本身的优劣。
+
+### 2026-12-18: 【拆分表示在星团里的成本来自质心的 Hermite 步与每次着陆的 AR 重启——孤立 N = 3/4 的测试看不到】
+
+**Mistake**: 孤立网格只比精度，没比成本（成本列从未进 `grid_summary`）；星团里 gate 的 split 判定让 mode 1 慢 5 倍，才去读 profile。
+
+**Root cause**: 被拆开的层级系统里，每颗内双星的质心是独立的 Hermite 粒子，在外轨近心点附近以 Aarseth 步长（~1e-5）走，每步一次 O(N) 力循环，每次着陆都重启该双星的 AR 积分（同步步 + 前几步的控制器干预）；合并组的质心是自由粒子，每 dt_max 才着陆一次。seed 2 到 t=1（m0 / 强制 merge / m1 / 强制 split）：`H4_step_group` 8.6e4 / 2.5e4 / 6.3e6 / 1.6e7，`H4_force_single` 2.9e8 / 2.3e8 / 6.9e9 / 1.8e10，`AR_step_tsyn` 1.7e6 / 1.2e6 / 3.8e7 / 7.6e7，`prof_H4_single` 6 / 5 / 152 / 387 s；seed 6 前 0.3 时间单位：n_ptcl = 2 的干预 1.09e6 次（全部在 restart 后 5 步内），mode 0 的合并组 8.8e4 次。
+
+**Prevention rule**: ① 效率判据读 `prof_H4_single/group`、`H4_step_*`、`AR_step_tsyn` 和按 n_ptcl 分的干预数，不只看 `prof_tot`；② 孤立测试里力循环是 O(1)，拆分的这部分成本为零，不能外推到星团；③ 判据的边界若只按精度标定，在星团里会把成本高的表示判成“更好”——表要带成本维或判据对 split 加保守偏置。
+
+### 2026-12-18: 【星团总能量归一化掩盖 AR 组的控制器误差】“合并表示在星团里很准”是量纲假象
+
+**Mistake**: 星团 mode 0 的 |dE/E_tot| ~1e-7 … 1e-6（t=1），据此认为合并组在长块下没问题、极限环只是孤立测试的事；同一 driver 在 isolated 长块里对同一类系统给出 1e-2 … 0.5。
+
+**Root cause**: 控制器干预的误差以组的结合能为尺度（`-e` 相对 `Etot_SD_ref`），一颗 a ~ 1e-5 的双星的结合能约 1e-3 E_tot：每次 1e-4 × E_bind 的泄漏折成 1e-7 E_tot。seed 6 mode 0 前 0.3 时间单位：合并的分层组（n_ptcl 3/4）8.8e4 次干预（每个组每条外轨 ~26 次），与孤立长块同一现象；4/7 个 seed 的 `adaptive ds below time resolution` abort 与 seed 7 的 1.6e-2 曾被写成它的极端形态——abort 实为另一机制（见下一条：组框架坐标的舍入地板），seed 7 的 1.6e-2 是 t ∈ (5, 9) 之间的一次未归因跃迁。
+
+**Prevention rule**: ① 评估 AR 组的精度用 `dE_SD`（相对 SD 能量）和按组的干预数，同时给 |dE/E_tot| 只作总账；② 孤立与星团对比时先统一归一化（把星团的 dE_SD 乘 E_SD/E_tot）；③ “没有 abort、总能量误差小”不等于控制器健康，默认构建下数 `Large_energy_error`（按 n_ptcl / semi / steps 分桶）。
+
+### 2026-12-18: 【`adaptive ds below time resolution` 有两种机制——星团 regime 的是组框架坐标的舍入地板，与 slowdown 无关】
+
+**Mistake**: 把 Hermite driver 里的 `adaptive ds below time resolution` abort 归到 slowdown（邻居列表为空 → pert_out = 0 → κ 取上限），并在 `-e 1e-10` 下反复重跑星团去找证据。
+
+**Root cause**: 逐步能量监视量 E_sd = ekin_sd + epot_sd − etot_sd_ref 用组的**绝对坐标**计算：一对近抛物线双星（a ~ 3–5e-5，e ≈ 0.99998–0.999996，近心点 r_p ~ 2e-10 … 6e-10，来自紧凑层级的偏心率激发）离组原点 |x| ~ 4e-4，相对距离在每次 drift 回写时带 ε|x|/r ~ 1e-10 … 1e-9 的相对舍入，与容差 1e-10 同量级；缩小 ds 不降低这个噪声，控制器在近心点把 ds 连降 6–8 个量级，dt = ds/gt 落到时间地板 4ε·max(|t|, |t_end|) 之下 → abort。判据：κ_root 强制为 1（`--slowdown-timescale-max 1e-6`）时 seed 3 / 5 仍在第一块 abort；无扰动体的孤立复现在根 slowdown 开 / 关两种设置下 abort 时刻相同；30 位 MPFR 构建同 IC 零次控制器干预；CM 框架的 AR driver 同 IC 不 abort（那里地板只有 2ε）；seed 5 的 abort 组所有节点 κ = 1、pert_out = 0，误差停在 1.0–2.2 × 容差、不随 ds 下降。另一种机制才是 slowdown 的：`--slowdown-ref` 极小 + `--slowdown-timescale-max` 极大时（论文 cap 约定），无邻居的组 κ_root = timescale/period 取到 ~1e13（2026-11-18 条、BUG note 的签名：gt_drift_inv ~ −1e-11、time = 0）；按设计 BLogH 的 ds 估计对根节点用真实周期、κ_root 不拉长 ds（`calcEffectivePeriod` 对叶子用各自的内层 κ，根节点的 κ_root·P_out 只作为最快层级的候选、κ_root ≥ 1 时永不是最小；扰动只经 `calcPertScale` 调制）——T5 里 κ_root = 20.8 与 κ_root = 1 的 ds 相同、slowdown frame 里都是每个内轨 17.6 步；不同的是重启后首步的误差（570 对 3.6 × 容差），这是尚未归因的重启效应而不是欠分辨（2026-12-20 更正，见下一条）。κ_root ~ 1e13 的论文 cap regime 本次没有重测。
+
+**Prevention rule**: ① 见到该 abort 先读 abort 行与末段 `Large_energy_error` 再动 slowdown：κ 全为 1 且 `err/max` 钉在 1–3、ds 已降 6 个量级以上 = 舍入地板；κ ~ 1e13、gt ~ 1e-11 或为负 = κ 上限机制；② 容差 1e-10 配组框架双精度坐标在 |x|/r_p ≳ 5e5 的近心点不可达，控制器需要舍入地板 floor = C·ε·max_ij (U_ij/E_scale)(|x_i|+|x_j|)/r_ij，用 max(|ΔE_sd|/E − floor, 0) 对容差（2026-12-18 已实现：`calcEnergyRoundoffFloor`，机制与验证见 `docs/ar-controller-roundoff-floor_notes.md`，回归在单元测试 S12；实现时实测到两条设计约束：恢复 / 放大 ds 的比值必须留在原始误差上——用扣减后的误差会让控制器把有效容差放宽到地板（S6_s1 t = 0.05：|dE/E0| 2.3e-5 对 9.8e-7）；粒子坐标必须下标访问，PeTar 的 `pos` 是 `F64vec`）；③ 诊断顺序 = 先做秒级最小复现（三体 + 一条近抛物线双星），再做 MPFR / CM 框架对照，星团级重跑放最后；④ `-e 1e-8` 的“恢复”run 不是出路：星团里 1e-3 量级的离散能量跃迁（seed 2 t ≈ 1.24：2.5e-3；seed 7 t ∈ (5, 9)：1.6e-2）在默认容差下同样出现，来自 Hermite 侧的时间步系数而不是 AR 容差——seed 2 把 `--eta-4th` 从 0.1 收到 0.01 后 t ≈ 1.24 的跃迁消失（−8.8e-5 → +6e-6 一带），但别处又出现 ~5e-4 的跃迁（`--eta-2nd` 1e-4 时更差）；默认 η 下总能量误差对判据比较没有分辨力；⑤ abort 修好之后先看它掩着的东西：修复后的 seed 1 / 4 立刻显出 1.3e-4 … 1.8e-4 的能量跃迁（t = 2.0 … 4.5，组内粒子能量 `dE_SD`）。区分“跃迁是不是地板造成的”的办法是插桩构建逐个打印 floor-limited 步、按输出区间（stderr 的 `CM:` 标记）对齐统计：seed 1 的 706 个 floor-limited 步集中在 t = 1.16–1.19 和 1.91–1.94，跃迁区间内为 0，且 700 步的那段能量是平的——跃迁属于控制器重启后大误差被接受的那一类（区间内每 0.03 时间单位 2e4–6e4 次干预、误差达 7e4 × 容差），归计划条目 1a。⑥ 控制器“一次缩减后即接受”的规则（`check_flag=false` 路径）实测：seed 1 前 2.4 时间单位里 6.2e5 个重做步带着超容差的误差被直接保留（中位 2.1×、90% 7×、99% 21×、最大 377×；floor/tol ≤ 0.28，与地板无关）——有效逐步控制其实是名义容差的 2–20 倍，评估任何控制器改动都先拿这个口径当基线（见 `docs/ar-controller-roundoff-floor_notes.md` §6）。
+
+### 2026-12-20: 【κ_root 与内层 κ 的机制不同——BLogH 的 ds 对根节点用真实周期，分辨率要在 slowdown frame 里数】
+
+**Mistake**: 把 T5 里“κ_root = 20.8 时每个物理内轨 0.83 步、重启后首步误差 570 × 容差（κ_root = 1 时 17.6 步、3.6 ×）”读成“κ_root 不进 ds 估计器 → 首步欠分辨 κ_root 倍”，并一度提议把 κ_root 加进估计器——这正是 2026-09-14 条（LogH sum gauge 误乘 κ，85bb681）已经更正过的那类设计错误。
+
+**Root cause**: (1) 在物理时间里数步数：0.83 步/物理内轨就是 17.6 步/slowdown-frame 内轨（后者被 κ_root 拉长），分辨率按设计是名义值；(2) 没有对着 `information.h` 核对估计器就下结论：`calcEffectivePeriod` 对叶子和内节点各用**自己那一层**的 κ（叶子的 P·κ 是 BLogH 论文基线），根节点的 κ_root·P_out 只作为“最快层级”的候选进入 `P_eff_min`（κ_root ≥ 1 时永不是最小），扰动只经 `calcPertScale` 调制 ds——根 slowdown 由 Hermite 扰动决定，它只拉长物理时间步，不改变 ds，代码与设计一致；(3) 首步误差变大发生在 ds 相同、slowdown-frame 步相同的前提下，所以它不是分辨率问题，而是重启（再入）时与 κ_root ≠ 1 有关的某个环节，尚未归因。
+
+**Prevention rule**: ① 凡是把什么归因到 κ 对 ds 的影响，先读 `calcEffectivePeriod` / `calcBLogHDsIter` / `multiplyDsByNodePotentials` / `calcPertScale`，写明哪个 κ（叶 / 内节点 / 根）从哪里进入；ds 必须用真实周期，不能让 κ_root 拉长步长；② 分辨率在 slowdown frame 里数（步 / (κ·P)），不在物理时间里数；③ κ_root > 1 时首步误差更大，在测清楚之前只能叫“重启效应”，不能叫欠分辨，更不能据此改估计器。
+
+### 2026-12-20: 【星团 1e-4 能量误差 = 拆分层级的单极近似】外层轨道只受组 CM 的单极力，内层组的潮汐功没有反作用——与 η、dt_max、κ 无关，合并表示好 2.5e4×
+
+**Mistake**: 把 ts7v4 里 m1 的 1e-4 能量误差先归给 AR 控制器（“一次缩减后被接受的步”通道、重启首步），又凭 `dE ≈ dE_SD` 宣布“误差全在 AR 组内”。两个结论都错：该通道的带符号和 ≤ 2e-6（seed 6 的首次跃迁区间里一步都没有）；而 `dE ≈ dE_SD` 在 κ ≈ 1 时对 Hermite 侧的误差同样成立，根本不是分离。
+
+**Root cause**: 误差是**拆分层级的表示误差**：层级系统没被合并成一个 AR 组时，外层轨道由 Hermite 部分积分，扰动体只感受到内层组 CM 的单极力；内层组的内能却被扰动体的完整潮汐场改变（`etot_ref_ += dt·Σ m v·pert` 跟随这部分功），扰动体轨道上没有对应的反作用功。因此它不随 η（0.1/0.025）、dt_max（2^-7/2^-10）、slowdown cap（1/600）变化，量级 ~ (a_in/a_out)²·|E_out|，随外层轨道相位摆动。星团 IC 自带 15 个 pair 组：m0 把它们并成 n3/n4 组（组内全对，1e-9），m1（潮汐门）把它们留成 κ = 1 的独立双星、伴星在 a_out ~ 5e-4 上绕转，所以 m1 从 t = 0 就暴露（第一个 dt_max 内 1e-5，按外层轨道时标摆动 1e-5 … 9e-5），m0 只在临时拆分时暴露（seed 1 t ≈ 2.25：−5e-4/+2.6e-4，与双星 302/443 的参考移动 −8.2e-4/+2.95e-4 同步）。孤立复现：两个 a = 6.5e-5、e = 0.5 的双星，外层 a = 4.5e-4、e = 0.3——拆分（`--r-group 2e-4`）max|dE| = 2.55e-4，且 η/4、cap 600、dt_max 2^-10 下数值逐位相同；合并（一个 n4 组）9.7e-9；纯 Hermite 9.7e-6。另：各组的 `err_real` ≤ 3e-7、切换前后真能量差 ≤ 4.4e-16（3700 次事件），AR 与切换层都是干净的。
+
+**Prevention rule**: ① 能量误差归因的固定顺序：逐组 `getEnergyError()`（AR 自洽性）→ 切换前后真能量（`ADJUST_GROUP_DEBUG` 的 `Group transition` 行）→ η / dt_max 扫描（区分截断误差与表示误差）→ 孤立复现器（2–4 体，合并 / 拆分 / 纯 Hermite 三种表示对照）；② `err_real ≈ 0` 只说明 AR 积分跟得上自己的参考，参考本身含扰动功——不能据此说“组内能量没变”；③ 比较成组准则时，总能量误差度量的是“层级保持拆分的时间”，即合并阈值本身，不是积分器质量；④ 孤立复现器与命令在 `/tmp/gs_split/`（mk3.py、t3.dat、q4.dat；`--r-group 1e-6|2e-4|3e-3` = 纯 Hermite / 拆分 / 合并），可提升为 `group_switch_test.cxx` 的用例；⑤ 拆分表示要守恒，需要给扰动体加上成员的多极反作用力（以及能量评估里对应的势能项），或者改用对表示不敏感的度量（对照参考的轨道元素）。
+
+### 2026-12-20: 【脚本拼命令丢选项名 + IC 速度写错列】`--g-func 1 $gs` 里的 `1` 不是 `--group-switch 1`；切向速度写进 vx 列得到径向轨道——首近心点在 0.0909 P 是签名
+
+**Mistake**: (1) 用循环变量只放选项值（`--g-func 1 $gs`），两次把 m1 跑成 m0，差点把“m0 的 1e-9”当成“m1 在细输出步距下不跳”。(2) 手写 IC 把轨道速度写进 vx（与位置同向），得到 e ≈ 1 的径向轨道：纯 Hermite 下“圆轨道”在一个周期内塌到 r ~ 1e-6，成组后 AR 报 `adaptive ds below time resolution`，我一度当成积分器问题查了很久。(3) 把 `-G 1` 当成“读组配置”，其实它是引力常数；组配置是 IC 文件末尾的一行（无预置组写 `0`），缺了会 assert。
+
+**Root cause**: (1) 变量里只有值没有选项名，多一个位置参数被静默忽略；(2) 首近心点时刻 t = (π/2 − 1)/(2π)·P = 0.0909 P（径向轨道从 r = a 落到中心）是“速度径向”的精确签名，与“圆轨道双星被积崩”无法区分；(3) 选项名凭记忆。
+
+**Prevention rule**: ① 选项名与值一起写死在命令里；跑完先看 stderr 开头的参数回显（`group_switch_mode : 1`）再解释结果；② IC 写完用 t = 0 记录的粒子列核对 pos·vel ≈ 0 与两体元素；遇到“稳定系统一个周期内塌缩/飞散”，先查 IC 的速度方向，再怀疑积分器；③ 强制合并/拆分的对照开关（当时的 `--group-switch-r2`，2026-12-21 起改为边界 `1e-30` / `1e30`）只影响后续决策，不改变 t = 0 的初始成组。
+
+### 2026-12-20: 【v1.1 偏心乘子违反论文判据】论文结论是“判据可粗略只由 R 定义、偏心依赖弱”，乘子把边界抬 10–50× → 论文意义下“太强该用 BTLogH”的系统被拆分
+
+**Mistake**: 表 v1.1/v1.2 在论文 R_c 之上加了偏心乘子（SB ×50 @ e_o≥0.2、BB ×10 @ e_o≥0.3，2026-12-17 驱动网格测量），星团 IC 的层级外轨道 e_o ~ 0.2–0.3 正好吃满，结果 R_min 高出论文边界 2–3 个量级的系统被判“拆分”（trace: SB 1.4e-5 vs 论文 2.7e-7 的 52×；BB 0.009–0.0126 vs 论文 S32 值 1.6e-3 的 6–8×）——恰好是论文说“太强、该用 BTLogH（合并）”的区间。
+
+**Root cause**: (1) 论文（`BTLogH/r1/paper.tex`，boundary 节 summary）的总结论是“dependences on the mass of the perturber and on the eccentricities are relatively weak, the criterion can be roughly defined by R”——偏心不修正；(2) 论文自己注明交叉点依赖 Hermite cap 约定（“a smaller cap would move it to larger R”），12-17 的网格测量继承论文 cap 约定族（12-18 lesson：非生产），把 merged 侧的重启/近心误差当地板，交叉点被抬高；(3) 拆分侧的单极能量误差没进同一标尺。运行时验证（不改代码，`--group-switch-eo-g32/64/128 1 --group-switch-eo-g-bb32/64/128 1`）：seed 6 的 dE 从 1.15e-4…1.66e-4 降到 −1.4e-6…+4.3e-6，transitions 1082 → 655（= m0 水平 651）；7 seeds 里 6 个回到 1e-6–1.9e-5（≤ m0 量级），seed 2 不变（η 依赖的 Hermite 侧机制，另案）。残余 ~1e-6–1e-5 来自论文边界下仍拆分的弱潮汐候选（如 BB R_min=1.2e-3 < 1.6e-3），量级与论文交叉点定义一致（拆分误差 ≈ BTLogH S32 地板）。
+
+**Prevention rule**: ① 修改判据前先对照论文原文的方向与总结论（本例：方向代码本来就是对的，错的是边界数值）；② 标定测量换约定（cap、着陆频率）后，必须回到论文/生产的判据方向上复核一遍；③ 改默认值之前先用运行时选项做 A/B（本次零代码改动完成验证）；④ 论文 cap 约定族的测量永远给出“抬高的交叉点”，不能直接当生产边界。
+
+### 2026-12-21: 【输出间隔会扰动轨迹】写输出会重算并写回组员坐标（末位舍入），密近相遇把它混沌放大——seed 2 换 -o 后误差 1.45e-4 → 4.05e-4
+
+**Mistake**: 把 seed 2 的能量误差数值（2.2e-4 相对）当成一个可比较的量，并引用 `-o`/`-t` 不影响轨迹的旧验证（那是 seed 6、旧判据默认下做的）。
+
+**Root cause**: 输出路径（`calcEnergySlowDown` → `writeBackGroupMembers`，以及 checkpoint 写出）会把组员绝对坐标从（质心 + 相对）重算写回，带来 1e-16 级舍入差异；在 seed 2 的密近相遇（t ≈ 0.011–0.020，(49,151)/(1,483,233,241)/(186,474) 反复拆组重组）中被混沌放大：同一初始条件、同一物理选项，`-o 3` 与 `-o 8` 在 t≈0.0047 就分叉（事件序列第 12 个起不同），误差 4.05e-4 对 1.45e-4。所以"单次混沌事件的误差幅度"不是可复现量，只有量级（1e-4）可靠。
+
+**Prevention rule**: ① A/B 对比必须同 `-o`（以及同 `-t`、同二进制）；② 密近相遇主导的能量误差只报量级与机制，不把具体数值当判据证据；③ 两条旧验证（"`-o` 不影响轨迹"、"dbg 打印不影响数值"）只在无密近相遇的样本上成立，不能外推；④ 若要真正消掉输出副作用，需查 `writeBackGroupMembers` 的写回路径（是否 link 模式下覆盖 AR 组员数据）——开放项。
+
+### 2026-12-21: 【判据参数化要防过拟合】12 个边界选项（分档表 + 偏心乘子）收敛成 3 个（每类一个论文值 + 一个步长斜率）——误差控制交给 AR 能量阈值
+
+**Mistake**: 表 v1/v1.2 用 6 个 R_c 分档条目 + 6 个偏心乘子共 12 个开关参数描述一个本质上一维的判据（潮汐强度 R），其中 64/128 档与乘子都来自同一个非生产标定约定的网格测量——参数越多，越容易把标定噪声当成物理。
+
+**Root cause**: 论文的结论本来就够用：(a) 判据可由 R 单独定义，偏心依赖弱；(b) H4 误差不随子步数变，BTLogH 误差由子步数决定 → 分辨率依赖用一个幂律因子（斜率 4，复现论文 B–B 交叉 1.6e-3→5e-6）即可；(c) 合并侧若欠分辨，AR 能量阈值自动缩步修正，代价可控——判据不需要为它留安全边际；(d) 舍入极限（round-off floor）是独立机制，不该影响切换的步长尺度。
+
+**Prevention rule**: ① 判据参数化先问"这个依赖论文是否给了一维关系"——能一维就不要多维表；② 误差控制优先委托给既有的自适应机制（步控制器），不把安全边际编码进阈值；③ 每加一个参数都要能说出它对应的独立物理量，说不出的删掉；④ 验证策略：默认档（ds_scale = 1）必须与已验证结果逐位一致（本次 7/7 seeds bitwise），非默认档只做冒烟（--ds-scale 0.5：seed 6 dE 1.7e-8、9 次门判决、11 s）。
+
+### 2026-12-21: 【"层级前提"把相遇区排除在判据之外】K_enc 撤销——穿轨候选照常按 R 判，BTLogH 本就处理非层级系统（论文：ds 自动调整 + e-auto-step）
+
+**Mistake**: v1 的门加了一个"层级前提"（外轨道近心点 > K_enc×内层远心距才判潮汐强度，穿轨的回退到 legacy），并暴露成参数 `--group-switch-kenc`。对多数穿轨情形它其实是空操作（穿轨时 R 天然大，门照样放行），真正的效果是把相遇 regime 移出判据的管辖——而论文明确说 BTLogH 的 ds 从树结构自动调整、配 e-auto-adjusted step 处理深近心点，"handles unstable systems as well as stable ones, no switch back"，非层级系统不该被排除。
+
+**Root cause**: 把"R 公式在层级近似下推导"误当成"R 公式只在层级几何下可用"；R 本身就是最近距离上的潮汐力比，对穿轨几何照样是合法量度，且数值巨大（r_apo_in/r_peri > 1）→ 自动判合并。
+
+**Prevention rule**: ① 给判据加"适用域前提"前先问：公式本身在该域是否仍有物理意义（有 → 直接用，勿加开关）；② 测试/诊断用途的东西不进生产类：r2 覆盖、trace、audit 连同其全部状态（manager 字段、`GroupSwitchTrace` 类型、积分器成员、访问器、驱动选项、测试 Makefile 的调试宏）当日整体删除，不留"半个特性"（见同日【清理诊断代码】条）；③ 验证：撤 K_enc 后 6/7 seeds 逐位不变，seed 1 的一个穿轨候选开始被门管辖，max|dE/E0| 5.7e-6 → 1.6e-6（transitions 526 → 2751，该轨迹混沌分叉后的计数）。
+
+### 2026-12-21: 【清理诊断代码要按标识符全量清单，不留"半个特性"；新成员沿用文件原有初始化风格】测试/打印专用的类型和变量不进生产类
+
+**Mistake**: 用户要求清除积分器 727–733 行的测试变量时，只把这四个成员及其触点包进 `ADJUST_GROUP_DEBUG`，却让同一特性的其余部分留在生产代码里：manager 的 `group_switch_trace`/`group_switch_audit`/`group_switch_r2_force`、只为打印而存在的 `GroupSwitchTrace` 类型与 `printGroupSwitchTrace`、`tidalGateOK`/`groupedCriterion` 的 trace 出参、只服务 GSA 行的三个访问器；同时新加的 manager 字段用了类内直接赋值（`= 0`、`= Float(3.0e-7)`），与该类"声明不带初值 + 构造函数初始化列表按 `#ifdef` 分段"的原有风格完全不符。
+
+**Root cause**: 只盯着被问到的那几行做"最小改动"，没有先列出该特性的全部标识符再决定去留；加字段时没有对照同类里已有字段的写法。
+
+**Prevention rule**: ① 判定某样东西是测试/诊断用途后，先 grep 出它的全部标识符（manager 字段、类型、成员、访问器、驱动选项、测试与 Makefile、脚本里的选项与预期模型（边界函数、`expect` 字段）、文档），逐个删除或全部一致地门控——"只整段打印的类型"一律不进类；② 能被生产参数复现的测试开关是冗余的：强制拆分/合并 = `--group-switch-rc-sb/bb 1e30`（门对一切候选否决）/ `1e-30`（一切放行），与原 `--group-switch-r2 2/1` 在 seed-6 窗口逐位相同；③ 新增成员照抄所在类的既有写法（本文件：声明 + 构造函数初始化列表，`#ifdef` 分段与声明顺序一致，`print()` 一行一个参数），注释只写机制、不写版本号和修改日期；搬完后在 PeTar 的组合旗标集（`AR_G_FUNC_BTLOGH` + `ADJUST_GROUP_PRINT`）下用 `-Wall -fsyntax-only` 编一遍查 `-Wreorder`（本次初始化列表顺序写反，到 review 才发现）；④ 验证：重建"清理前"源码（HEAD + 保存的 diff 打补丁）与清理后分别在生产旗标集和调试旗标集下跑同一窗口，物理列逐位相同（本次两组均逐位相同）；单元测试 137/137（double 与 MPFR，调试宏已从测试构建移除）。
+
+### 2026-12-21: 【两个判据串联否决=冗余——合并按“管辖域”划分，每个候选恰好一个裁判】慢化规则管配对与纯二元，潮汐门管层级
+
+**Mistake**: 潮汐门以增量方式加在旧判据链末尾（κ 先、门后），强潮汐区两票同向（第二票无信息）；用户指出冗余后改为管辖域划分：门的作用域（≥1 束缚成分 + 束缚非退化外轨道 + BTLogH + 模式 1）内门单独裁决，κ 不再串联；作用域外（两个单粒子、双曲外轨道、LogH、模式 0）旧规则照旧。
+
+**Root cause**: 增量式加判据时默认“叠加条件”而非“重新分工”；κ 与 R 都是潮汐比形状但阈值含义不同（慢化参考值 vs 精度边界），串联把它们混在一条链上，重叠区成了双票。
+
+**Prevention rule**: ① 合并同类量判据时先列出各自的信息源（κ 看环境、门看内侧几何与分辨率），确认重叠区同向后按管辖域切分，不留串联双票；② 判据函数返回三态（off/merge/split）而不是 bool，调用点写不出不一致的分支；③ 验证：模式 0 两种旗标集逐位不变、单元测试 141/141（S8 翻转锁定新语义：强扰动下层级不再被 κ 拆开、单粒子配对仍归 κ）、7 seed 生产旗标集 t=0.5 对比——该角落真实出现在 5/7 seed（种子 1/2/7 误差 6.0e-6→2.1e-6、2.2e-4→1.3e-6、3.1e-6→1.5e-6；种子 3/5 略差；4/6 逐位不变）。
+
+### 2026-12-21: 【判据门槛不能跨（步长公式, η, dt_max, 容差）组合定标/使用；拆开侧误差=步长无关的表示下限（主）+步长相关项（次）；归因结论必须等跑完的日志】
+
+**Mistake**: 把论文 P_in/3 细步下测的潮汐强度门槛直接用于块步公式的星团运行，7 seed 对比显示旧判据（全合并）反而更优（m0 优于 m1 的 seed 达 5/7）；归因讨论中又把一份**未跑完**的 out.log 当完整结果报数（eta=0.0025 报了 5.9e-7，跑完后实为 4.7e-6），一度据此支持“步长主导”的错误结论，并且向用户声称已更新文档而实际没有做。
+
+**Root cause**: ① 定标区间是（步长公式, η, dt_max, 容差）的组合，论文帽是刻意细步的特殊点，交点不转移；② 拆开侧误差 = 与步长无关的表示误差（把内双星当一个点/潮汐功单侧记账；四星实验中 η、慢化帽、dt_max 全变而 2.55e-4 不变）+ 步长相关项（弱且饱和：η 细 40 倍只降 4 倍）——两个成分随 R 的占比不同，小 R 端步长项才主导；③ 读取正在写入的日志没有完整性检查（退出码/行数），报告与文档更新脱钩。
+
+**Prevention rule**: ① 门槛的定标与使用必须在同一步长参数组合下，跨组合即重标定；② 报误差归因前确认每个运行 exit=0 且表格行数与 t_end 一致，分析代码加完整性断言；③ 归因先做“不变量实验”（改步长看误差动不动）区分表示误差与截断误差，再谈机制；④ 对用户陈述“文档已更新”前先确认编辑真的发生。
+
+---
+## Documentation & Units
+
+### 2026-09-17: `G` 常量规则在 SKILL 内部自相矛盾——单位制静默出错风险
+
+**Mistake**: `SKILL.md` 的 Non-Negotiable Rules 要求"使用 `G_MSUN_PC_MYR = 0.00449830997959438`"，而同文件的选项表与 Common Pitfalls 写"`-G` 默认 1.0（Henon），需确认"。两处并列时，agent 在 Msun/pc/Myr 场景可能直接套用 0.004498（正确），但在 Henon 场景也可能沿用它（错误）；更危险的是 `-G` 与 `-u` 不一致时 SDAR 不报错，只静默给出错误的能量与轨道。同一文件内的配置审计（2026-09-17）才发现。
+
+**Root cause**: 规则按"写作时最方便的角度"分散落笔——Non-Negotiable 层从"该用什么值"表述（只列出一个值），选项表层从"默认值是什么"表述（列出另一个值），两个片段各自孤立看都正确，从未被并列对照过。
+
+**Prevention rule**: 涉及单位制的常量必须写成"合法值集合 + 必须与运行一致"的单一声明，而不是若干各自正确的片段。现行口径：`-G` 只有两个合法值 —— `G_HENON = 1.0`（unscaled / Henon 单位，C++ 默认）与 `G_MSUN_PC_MYR = 0.00449830997959438`（`-u 4`，Msun/pc/Myr）；C++ 运行与 Python 分析必须一致，否则结果静默错误。配置文件审计时，应专门对照"同一常量在不同章节的取值"。
+
+### 2026-10-25: 归档=蒸馏到 lessons/owning note——plan 不设 Closed 记录区,完成项至多留一行指针(多次违反后明文固化)
+
+**Mistake**: 归档操作连续三次(item 5 2026-10-22、item 4 2026-10-23、item 4/6 2026-10-25)把完整完成记录(根因/验证数字/否决理由)写进 plan 的 "Closed items" 区——违反 "plan 只放 open items + 指针" 规则;用户多次纠正后仍再犯,本次明文固化。
+
+**Root cause**: 把"归档"误读为"在 plan 里把条目标记 closed 并留档",而规则的语义是**内容搬家**:完成记录的唯一合法居所是 lessons(预防/错误形状)或 owning reference note(机制/实现形状),plan 侧只剩指针。"closed 但留在 plan"既违反单一权威位置,又让常读文件持续膨胀。
+
+**Prevention rule**: 关闭 plan 条目的动作序列:(1) 内容判形——Mistake/Root cause/Prevention 形状 → lessons;机制/实现/验证记录形状 → owning reference note;(2) 蒸馏完成、交叉引用补齐后,plan 中该条目至多保留一行指针(目标 note 路径+节号);(3) 不创建/不维护 "Closed items" 记录区。自查:归档 diff 里 plan 的净变化应接近"删多增一"。
+
+---
+## Python Tools
+
+### 2026-09-27: `readArray` 列数不匹配从 warning 改为抛错——列过剩静默丢列与列不足裸 IndexError 都是坑
+
+**Mistake**: `DictNpArrayMix.readArray`（`tools/base.py`）在列数不匹配时只 `warnings.warn` 后继续执行：列不足时随后在 `_dat[:,icol]` 抛出无上下文的 `IndexError`（PeTar Pal5 会话读 2021 年 `data.status` 的直接崩溃点）；列过剩时静默丢弃多余列、不报任何错——错误的 reader kwargs（如 `external_mode` 选错导致中段插列）可产生静默错位数据，比崩溃更危险。
+
+**Root cause**: 校验失败路径只照顾了"可能是有意的超宽读取"这一善意情形，未评估两种真实失败模式的下游后果；且 warning 文本不含类名与 reader 实际 kwargs，用户/agent 无法自助诊断（按文档穷举 kwargs 也试不到版本相关的 `spin_3d`）。
+
+**Prevention rule**: 现行为：`ncol_check=True`（默认）且不匹配时抛 `ValueError`，消息含类名、文件列数、类列数+offset、reader initargs 与 legacy 提示（pre-2024-12 输出用 `spin_3d=False`）；有意读取列子集时先精确宽度切片或传 `ncol_check=False`（嵌套 readArray 本就传 False，不受影响）。通用规则：数据布局校验失败应默认 fail fast，"宽容继续"必须显式 opt-in。
+
+### 2026-09-27: `fromfile` 字节错位默认抛错（实装 strict_mismatch）+ `loadtxt` 二进制检测——文档曾引用未实现的参数
+
+**Mistake**: `fromfile` 对文件字节数与 dtype itemsize 不对齐只 `warnings.warn` 后继续：PeTar Pal5 管线漏 `-i bse` 时错位数据传导成 NaN → `np.histogram` "bins must increase monotonically"，崩溃点距根因三层；`loadtxt` 读二进制 `data.core` 抛裸 `UnicodeDecodeError`。且 PeTar patterns 文档早已写了 `strict_mismatch=False`（DSM interrupt 尾部填充场景），但该参数在代码中从未存在。
+
+**Root cause**: 与 readArray 同类的"校验失败宽容继续"；文档先行描述了计划中的参数而未实现，形成 doc-code 脱节。
+
+**Prevention rule**: `fromfile` 现默认 `strict_mismatch=True`：错位抛 `ValueError`（类名、字节数、itemsize、reader initargs、kwargs 提示）；已知填充/截断文件（DSM `data.interrupt`、petar.data 崩溃恢复 partial）显式传 `False` 读完整记录。`loadtxt` 捕获 `UnicodeDecodeError` 转为明确 `ValueError`（提示改用 fromfile）。新增文档参数必须同 change 实装，否则在文档显式标注"未实现"。
+
+### 2026-09-28: NaN 能量误差断言把可自愈瞬态当致命错误——双曲俯冲 + 过期 ds 一步打出 15% 能量误差
+
+**Mistake**: PeTar 开启 HARD_DEBUG 后 functional `std` 用例（双并合 IC，-u 1，-b 4）死于 `ASSERT(!ISNAN(integration_error_rel_abs))`（第 1 个区间内）。gdb 定位：组是 BSE 踢后的**双曲近距飞越**（etot>0，semi<0），`info.ds=0.0331` 是上个宽轨道时代的值、对该俯冲过大 ~40×：单个组合步穿越近心点，TTL gauge 反复变号（time_table 正负振荡 ±1.5e-8），单步能量误差 15% → `ekin_(1.98e7) < etot_ref_(2.14e7)` → LogH 型 `H = calcH(ekin-etot_ref, epot) = log(负) = NaN`。断言位于控制器回滚分支**之前**，且 NaN 参与的比较恒为 false——控制器本可 restore+减半自愈（负 dt 分支正是干这个的），却被断言抢先 abort。
+
+**Root cause**: H 用 LogH 形式评估 gauge 域（要求 ekin−etot_ref>0），但单步大误差可把它推出定义域；"H 为 NaN"≠"状态损坏"——备份完好、误差是单步截断误差。另记两条 gdb/单位教训：(a) 函数**入口行**的条件断点在序言中评估 `this`，条件永假——本次四个 watchpoint 实验因此全部无效，必须在序言后（如 `dt_full` 行）设断点；(b) PeTar `-u 1` 是 galactic 单位 **G=4.498e-3** 而非 G=1——推 epot 数值/符号前先确认 G，本次因单位误判绕了远路（`epot=-1.6e6 @ r=2.8e-7` 在 G=4.5e-3 下完全正确）。
+
+**Prevention rule**: NaN 能量误差改为恢复分支：restore 备份 + ds 减半重试（与负 dt 分支同构），终止仍交给 ds 地板/下溢与 step_count_max abort；真损坏（持续 NaN）会几何级减 ds 触发兜底。修复验证：该用例完整跑通 t=10、累计相对能量误差 4.4e-9、零断言；ar.logh.ttl.sd.cm 与 hermite 冒烟回归逐位不变。判据设计规则：**"检测量出定义域"类断言（NaN/log 域）必须先问状态是否可回滚**——备份完好时应走恢复路径而非 abort。
+
+### 2026-09-28: SN 踢后双曲对的 ds 双重失配——中断路径丢失 ds 重估（重构回归）+ 能量标度 p_eff 低估飞越时标 2.4e5 倍
+
+**Mistake**: 应用户要求补齐"BSE 事件后 ds 更新"。实施中发现两处独立缺陷叠加成步数爆炸（functional std 用例单区间 2.3M/11.3M 步，两个构建相同=既有问题）：(1) 881abf3 重构把中断路径的无条件 ds 重估（非 slowdown 分支保留的 `calcDsAndStepOption`）换成了 dg 门控——但 SN 速度踢不改变瞬时势能（dg≈0），门不触发，ds 留在事件前的宽轨道时代；(2) 双曲 p_eff 用能量标度 `2π√(|a|³/GM)`——高能掠射在 r≫|a| 处观测时低估穿越时标 ~(r/|a|)^1.5（实测 2.4e5 倍），osculating q 对近径向速度数值敏感（拟合 q=5e-12 vs 实际 r_min=2.8e-7）；再叠加 2 粒子组 `fix_step_option=later` 禁止 ds 恢复 → 近心点分辨率 ds（~1e-11）冻结整个区间，出腿以 dt~1e-12 爬行。
+
+**Root cause**: ds 是"epoch 不变量"的设计对双曲一次性飞越不成立——近心点与出入腿的时标差可达 1e6；"两体一开始定步长然后固定"的语义只对椭圆双星正确。中断路径的 ds 重估在 slowdown 重构中回归丢失，说明该重构时未对照非 slowdown 分支的事件语义做等价审计。
+
+**Prevention rule**: (1) 中断路径恢复 ds 重估：每次中断事件做廉价 O(N) 估算（刷新 ds_est_prev），提交只走单向 >2× 缩减门（`ds_candidate<0.5*ds_bk`），小幅变化/增长不动 committed ds——事件频繁也不抖动；(2) 双曲 p_eff 以当前成员间距的穿越时标 `2r/v` 为下限；(3) 双曲根的 2 粒子组 `fix_step_option=none`（椭圆双星保持 later）——允许近心点后恢复/增长 ds。验收：functional std 用例分钟级→1.27s、零步数爆炸警告、能量 4e-9；ar/hermite 椭圆冒烟逐位不变。性能问题先测再改：本例"每次 interrupt 检查"本身零可测开销（改动前后步数逐位相同），瓶颈全部在既有双曲失配。
 
 ### 2026-10-31: 【存在性≠真值 + .last 描述终态】sidecar 合并只注入非默认值;N_sd 须在最终 dump 后写(后行覆盖)
 

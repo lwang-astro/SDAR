@@ -1,9 +1,10 @@
-# Legacy group form/break criteria (removed 2026-10-01, reference note)
+# Legacy group form/break criteria (legacy scheme removed 2026-10-01; the live tidal gate is documented in the last section — reference note)
 
 The Hermite-layer group adjust (`HermiteIntegrator::adjustGroups` / `checkNewGroup`)
 used a set of velocity-direction-gated criteria before the unified state-function
 criterion (`groupedCriterion`) replaced them. This note preserves the legacy scheme
-for reference (e.g. when comparing old runs or revisiting design decisions).
+for reference (e.g. when comparing old runs or revisiting design decisions), and
+documents the optional tidal gate added on top of `groupedCriterion` (last section).
 
 ## Formation (checkNewGroup)
 
@@ -80,4 +81,121 @@ formation judged. Validation: in-memory palindrome unchanged or improved
 a targeted flyby IC (wide-apo e=0.9 binary + m=20 perturber) exercises the
 now-live binary kappa break (d << r_crit, kappa_org ~ 4e-3 < 1e-2) with bounded
 energy drift (max |dE/E| ~ 1e-3, one form/break pair per inner orbit).
+
+## Optional tidal gate on the state function (2026-12-17; boundary and scope simplified 2026-12-21)
+
+Mechanism of option `--group-switch 1` of the standalone Hermite driver
+(BTLogH build only: it requires `--g-func 1`; not wired into PeTar). The
+parameters live in `HermiteManager` (`group_switch_mode`,
+`group_switch_rc_sb`, `group_switch_rc_bb`, `group_switch_rc_slope`) under
+`AR_G_FUNC`: they appear in the startup summary and in no binary dump or
+output column. The measurement history and the open questions are in the
+[h4-group-switch plan](h4-group-switch-tidal-criterion-plan.md).
+
+Within its scope the gate is the condition for candidates with a bound
+component, evaluated inside `groupedCriterion`
+(`HermiteIntegrator::tidalGate`) on both sides, so form/break remain exact
+inverses of one state function (the two rules divide the jurisdiction instead
+of stacking, 2026-12-21):
+
+1. **Candidate classification.** The two sides of the candidate root orbit are
+   described by their own (root) orbit, read directly from the binary-tree
+   nodes (a single star has none; a group contributes its outermost internal
+   orbit — a plain binary group the binary itself, a deeper subtree its root
+   orbit; the deeper levels are judged by their own nodes). The gate is
+   evaluated when at least one
+   side is bound and the outer orbit is bound (`a > 0`) with a positive
+   pericenter — hierarchical or penetrating (orbit-crossing) candidates
+   alike: a penetrating configuration has a large tidal strength by
+   construction, so it merges and BTLogH integrates it (its step adapts
+   through the tree; the e-auto-adjusted step covers deep pericenters), and
+   only a light perturber (R below the boundary) stays split. Any other
+   candidate (two singles, unbound or degenerate outer orbit) follows the
+   legacy rule unchanged — the gate only vetoes merges. (The `K_enc`
+   hierarchical precondition of the first version, `r_peri,o > K_enc
+   r_apo,out,max` with `--group-switch-kenc`, was removed on 2026-12-21.)
+   Within this scope the gate alone decides the candidate; the slowdown
+   (kappa) rule is not consulted.
+2. **Tidal strength against the boundary.** On the own (root) orbit of each
+   bound side k, `R_k = (M_other/M_k) (r_apo,own,k / r_peri,o)^3` (BTLogH
+   paper Eq. 37), `R_min = min_k R_k`. Types: single–binary (the bound side is
+   a plain binary, the other a star), binary–binary (two plain binaries),
+   higher-order otherwise. `N_s = 32/ds_scale`. The boundary is the base
+   value per type at `N_s` = 32 (S–B: the paper's; B–B: the production scan
+   2026-12-22) times one step-scale factor,
+   `R_c = R_c(32) (N_s/32)^(-group_switch_rc_slope)`
+   (`HermiteManager::groupSwitchRc`; slope 4 reproduces the paper's
+   binary–binary crossing 1.6e-3 → 5e-6 from `N_s` = 32 to 128, since the H4
+   error does not depend on the substep number while the BTLogH error does;
+   at the production default `ds_scale` = 1 the boundary is the base value):
+   `--group-switch-rc-sb` 3e-7, `--group-switch-rc-bb` 3e-6 (binary–binary
+   and higher-order; the production-regime scan of 2026-12-22 -- see
+   `docs/h4-group-switch-tidal-criterion-plan.md` item 1 -- moved the default
+   from the paper's 1.6e-3, which over-splits under the production stepper:
+   with the block step size the paper's re-start noise is absent and the
+   merged representation wins down to a much lower tide). Merging is the preferred side near and below the
+   boundary: a merged group that turns out under-resolved is corrected by
+   the AR energy threshold (the step controller shrinks ds, which lowers
+   `R_c` through the scale factor), while the split side cannot improve with
+   any step size. Merged iff `R_min > R_c`. History — the tables of the first
+   version (three entries per type plus eccentricity factors, replaced
+   2026-12-21; lessons-learned 2026-12-21): single–binary
+   (`--group-switch-rc-sb32/64/128`):
+   3e-7 / 1.6e-6 / 1.6e-6, measured in the Hermite driver (merged BTLogH
+   triple against split representation: they exchange their advantage at
+   (2.7e-7, 9e-7) for `N_s` = 32 — the paper's value — and at (9e-7, 2.7e-6)
+   for `N_s` = 64 and 128). Binary–binary (`--group-switch-rc-bb32/64/128`):
+   1.6e-3 / 4.9e-5 / 5e-6 — the paper's values at 32 and 128 (crossings
+   (9e-4, 2.7e-3) and (2.7e-6, 9e-6) reproduced), one cell above the paper's
+   at 64 (replicate grid: (2.7e-5, 9e-5)); higher-order candidates use the
+   binary–binary entries until scanned. Each type had an eccentricity factor
+   (`groupSwitchEoFactor`): 1 up to a start eccentricity, rising linearly over
+   0.1 in `e_o` to the tabulated multiplier, constant beyond. Single–binary
+   (`--group-switch-eo-g32/64/128` = 50 / 3 / 3, rising from `e_o` = 0.1 to
+   0.2): with an eccentric outer orbit the merged triple carries an error
+   floor from the pericenter passage and the crossing moves to (9e-6, 2.7e-5)
+   at `N_s` = 32 and to (2.7e-6, 9e-6) at 64 and 128 (flat in `e_o` from
+   0.2 to 0.9). Binary–binary (`--group-switch-eo-g-bb32/64/128` = 10 / 10 /
+   3.1, rising from `e_o` = 0.2 to 0.3): unchanged at `e_o` = 0.2; crossing
+   (9e-3, 2.7e-2) from 0.3 on at `N_s` = 32, (2.7e-4, 2.7e-3) at 64 and
+   (9e-6, 2.7e-5) at 128 (`e_o` = 0.5). Merged iff `R_min > R_c`. Not
+   measured: `e_o` below the start of each rise beyond the grid points
+   named, the factor for higher-order candidates, slowdown on (SD6 and SD4
+   leave the circular crossings unchanged).
+   **Retained limitation (2026-12-18)**: every entry of those tables was
+   measured in the Hermite driver with the cap `dt_max` = P_min/3 (a merged group lands every
+   third inner orbit), `-e 1e-4` and ten outer orbits — the AR integrator is
+   re-started 10²–10⁴ times more often per outer orbit than in a cluster run
+   or PeTar, where `dt_max` spans several outer orbits. In that regime the
+   comparison reversed: an N = 500 cluster test with those tables made the
+   gate's split decisions 5× costlier than the distance rule (the split
+   centres of mass resolve the outer orbit with Hermite steps and restart
+   their AR integration at every landing) and 20–1700× less accurate in the
+   total energy error at equal times; isolated long blocks (`dt_max` = 8
+   P_out) give merged 1e-6 … 6e-6 at the default `-e` 1e-10 against split
+   4e-5 … 7e-3 for `e_in` = 0.9 (3.3e-7 for `e_in` = 0). The entries are
+   therefore valid only for the paper-cap regime; mode 0 is the default; the
+   recalibration of the remaining boundary in the production regime is an
+   open item of the plan (with the paper boundary the same N = 500 window
+   gives max |dE/E0| 1.0e-6 … 1.9e-5 in 6 of 7 seeds).
+3. **Consequences in mode 1.** (i) A candidate below the boundary is not
+   formed, and an existing group whose root orbit is below the boundary is
+   dissolved at the next adjust: outside the gate's scope the break side
+   applies the kappa test at all member counts (legacy: kappa test for
+   two-member groups only); gate-scoped roots follow the gate alone, and the
+   gate is additionally checked at every internal node of the tree, bottom-up
+   (`tidalGateNode`) — a failing level breaks the group one tree level per
+   adjust (the surviving branch stays a group, the per-level cascade).
+   (ii) A formation candidate is evaluated on one-time states
+   (`groupSwitchPartnerState`: corrected state of the object that stepped in
+   the block, predicted state of the partner) instead of the stored states.
+   (iii) No diagnostic or test options: the decision trace (`GS:` lines),
+   the transition audit (`GSA:` lines) and the force merge/split override
+   (`--group-switch-r2`) of the first version were removed on 2026-12-21 —
+   `HermiteIntegrator` carries no diagnostic state. The matched controls of
+   the tests are the boundary options themselves: `--group-switch 1
+   --group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30` keeps every gated
+   candidate apart and the boundary `1e-30` merges every gated candidate
+   (bitwise identical to the former `--group-switch-r2 2` and `1` on the
+   N = 500 seed-6 window).
 

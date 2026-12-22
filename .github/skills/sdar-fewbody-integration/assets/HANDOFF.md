@@ -17,6 +17,10 @@
      ar_manager->g_func`（`g_func_on` 由组 `initialIntegration` 解析）。
    - `sample/Hermite/Makefile`：`hermite.btlogh` target（默认 flags +
      `-DAR_G_FUNC_BTLOGH`）。
+   - 2026-12-17 追加：`--group-switch <0|1>`（含束缚成分的候选——层级或穿轨——合并的潮汐强度门，
+     BTLogH 构建 + `--g-func 1`）与 `--ecc-auto-step` 三选项接入 `hermite.cxx`；
+     见 SKILL Hermite 选项表与 `docs/h4-group-switch-tidal-criterion-plan.md`
+     （PeTar 侧未迁移）。
 2. PeTar 端：
    - `src/hard.hpp`：IOParamsHard 新增 `--ar-g-func`（0/1，默认 0）；
      `HardManager::initial` 传递 `ar_manager.g_func`；孤立双星 sym_int 路径

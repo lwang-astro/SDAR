@@ -1,0 +1,973 @@
+# Tidal-strength switching between BTLogH groups and the Hermite domain — plan
+
+Status: plan (open items only) — proposed 2026-12-17, rescoped the same day
+to the standalone Hermite driver (SDAR only); the PeTar migration is a
+deferred phase (§9). Target code: `src/Hermite/hermite_integrator.h`
+(`groupedCriterion`, `checkNewGroup`, `checkBreak`), `sample/Hermite/hermite.cxx`,
+`sample/test/`. Evidence: BTLogH paper r1 §4.4 (`sec:boundary`), §4.2.1, §3.6;
+`REVISION_NOTES.md` §10.27–10.28, §18.1–18.9, §19; data
+`~/localdata/SDAR_BLogH/trisb_scan/`.
+Related notes: `legacy_group_criteria_notes.md` (the current unified
+criterion), `ecc-auto-step_notes.md` §3.4 (symmetric-span gating), lessons
+2026-09-29 … 2026-10-03 (palindrome attribution of group transitions).
+
+## 1. Question and evidence
+
+For each candidate configuration the Hermite layer must decide between two
+representations: **one BTLogH AR group** (all members, product-form g) or
+**LogH groups + Hermite** (each inner binary its own two-member group, the
+outer orbit in Hermite block steps; "H4 without regrouping" in the paper).
+Today the decision is geometric (`r_crit`) plus a slowdown-based gate that
+does not know which representation is more accurate. The paper measured the
+boundary. Conditions of the scans (§4.4, NOTES §18): ten outer orbits,
+Yoshida-6, η₄ = 0.1, slowdown off, circular outer orbit in the base scan,
+Hermite cap dt_max = largest power of two ≤ P_min/3 (x = P_min/dt_max ∈ [3,6)),
+AR tolerance inactive, r_group chosen so that the groups never merge in H4.
+
+| system | N_s | ε_H4/ε_BT = 1 at R | BTLogH gain far above the crossing |
+|---|---|---|---|
+| S–B triple | 32 / 64 / 128 | 2.7e-7 – 9e-7 at all three resolutions; ratio 0.5–1.7 below | 1e4 (S32) … 1e7 (S128) at R = 2.7e-2 |
+| B–B quadruple | 32 | 9e-4 – 2.7e-3 | 10× in the strongly coupled test (§4.2.1) |
+| B–B quadruple | 64 | 9e-6 – 2.7e-5 | |
+| B–B quadruple | 128 | 2.7e-6 – 9e-6 | 3.3e6 at R₁ = 2.7e-2 |
+
+With R = (M_other/M_comp)(r_apo,in/r_peri,o)³ (Eq. 37; M_comp = inner-binary
+total mass) the same boundary in pericenter units, r_peri,o/r_apo,in <
+R_c^{-1/3}(M_comp/M_other)^{1/3}: S–B (m₃ = M₁₂) ≈ 100–150; B–B (M₃₄ = M₁₂)
+≈ 7–10 (S32), 33–48 (S64), 48–72 (S128). **At the default resolution (N_s = 32,
+`--ds-scale 1`) a B–B quadruple gains from merging only when the outer
+pericenter is within about ten inner apocenters; an S–B triple gains out to
+~150.**
+
+What moves the boundary (paper §4.4, NOTES §10.27–28, §18):
+
+- **Hermite step of the outer orbit.** Where the cap is active, "the error of
+  H4 is the error of the cap over the outer period" (dt/P_out = 0.166 R^{1/2});
+  a smaller cap moves the crossing to larger R at a cost ∝ 1/dt_max. So the
+  second resolution parameter is x = dt_max/P_min. In a cluster run one
+  global dt_max serves all binaries (x ≫ 6 for the tight ones, x ~ 3–6 near
+  the boundary): the H4 side is then criterion-limited (~P_o/20–100 per
+  step), a regime the paper did not scan.
+- **Slowdown.** The scans ran with κ = 1. The only slowdown-on comparison
+  (§4.4 slowdown test, R₁ ≈ 7.5e-9, far below the crossing) has H4-SD6 ahead
+  (2.2e-7 vs 1.3e-3 / 8.1e-5 / 1.3e-5 at S32/64/128), as expected there; it
+  does not locate the κ > 1 boundary. Cluster runs need slowdown
+  (`--slowdown-ref`, SDAR default 1e-6; PeTar uses 1e-4): the κ = 1 table
+  cannot be used as is.
+- **Eccentricities at fixed r_peri,o.** An eccentric outer orbit favours H4
+  (triple, e_in = 0.9, S32: ratio 4.9 at e_o = 0 → 0.25–0.85 for e_o ≥ 0.3);
+  a circular inner or outer orbit favours BTLogH. About one decade in R.
+- **Kozai–Lidov B–B (§4.2.2).** The KL quadruple sits at R₁ ≈ 4.4e-5 (above
+  the S128 crossing) with e_o = 0.5 and 90° inclinations, and H4 still wins at
+  S128 (4.8e-8 vs 2.9e-4): the bursts at the extreme-eccentricity excursions
+  dominate. With the e-auto-step BTLogH reaches 1.4e-7 (3× H4) at 1.17× the
+  cost. Inclined systems need the e-auto-step or a larger R_c.
+- **Perturber mass at fixed R.** H4 degrades towards small m₃ (ratio up to
+  2.4e3 at m₃ = 0.1 M₁₂), converges to ~1 for m₃ ≥ 10 M₁₂. Inner mass ratio:
+  no dependence (that is why R is normalized by M₁₂, not by μ).
+- **e-auto-step** lowers ε_BT by 7–12× for e_i ≥ 0.99 in B–B (wired into the
+  Hermite driver 2026-12-17; PeTar later).
+- **Stickiness.** Merging only near pericenter (H4 "with regrouping") brings
+  no improvement (§4.2.1); pericenter-driven group churn made H4 20–50×
+  slower than BTLogH with ~1e-3 errors (§10.27). The distance rule stays
+  (author's decision), so the per-orbit transitions of wide eccentric
+  hierarchies are addressed by the time-symmetry tiers of §4, not by
+  suppressing them.
+
+## 2. Current mechanism and its gaps (code facts)
+
+Predicate used by both sides (`groupedCriterion`, ~L537):
+
+```
+grouped = (d ≤ r_crit) && (apo ≤ r_crit || kappa_org ≥ 1e-2)
+kappa_org = kappa_ref * calcPertFromMR(d, m1, m2) / calcPertFromForcePot(G, acc_cm, pot_cm)
+```
+
+- The κ branch tests the **candidate pair itself**: Π_in = m1 m2/d³ is the
+  pair's own coupling at its current separation and Π_out = F²/(ΦG) the
+  external tidal measure at its centre of mass, so `kappa_org ≥ 1e-2` means
+  Π_in/Π_out ≥ 1e-2/κ_ref (100 in PeTar, 1e4 in the SDAR sample). It asks
+  whether the pair is bound enough relative to the external field — not what
+  the tide does to an inner binary — and it is coupled to the slowdown
+  reference (lessons 2026-10-01, 2026-10-03).
+- Nothing in the predicate knows the configuration type (S–B / B–B /
+  higher), the AR resolution N_s = 32/ds_scale, the Hermite step relative to
+  P_in, or the group's time transformation (`g_func`).
+- The gates are **not complementary for groups of ≥ 3 members**: formation
+  always applies the κ gate (`checkNewGroup`, `_kappa_enable = true`), the
+  break side applies it only to two-member groups and not at the first adjust
+  (`checkBreak`: `n_member==2 && !_start_flag`). Wide triples are therefore
+  κ-gated on entry and distance-gated on exit only (hysteresis).
+- **Inputs at mixed times**: `r_min_sq` comes from the predicted positions at
+  `time_`, but the partner state (`particles[j]`, `groups[jg].particles.cm`)
+  is taken at its own last step time when it is inactive.
+- **Sampling**: the predicate is evaluated at block-step boundaries of active
+  particles only, and every transition re-initializes the step sizes
+  (`initialIntegration` → `calcDt2nd`).
+- Distance rule with r_peri,o < r_crit < r_apo,o: two transitions per outer
+  orbit (PeTar's validation T3 measured 110/113 events for one binary, error
+  ~1e4× the always-grouped level).
+- Search and perturber radius: candidates come from the neighbour list
+  (r_neighbor = `--r-neighbor-over-group` × r_group, default 2) and formation
+  needs d ≤ r_crit; the same list is the AR perturber set of a group
+  (`calcAccPert`), so a merged group wider than r_neighbor has members whose
+  surroundings are not in the list.
+
+## 3. Design
+
+### 3.1 Regimes of a candidate pair (A, B), evaluated on one-time state
+
+Let d = separation of the two centres of mass, (a_o, e_o) the osculating outer
+orbit (bound: r_peri,o = a_o(1−e_o); hyperbolic: |a_o|(e_o−1)), r_crit the
+distance limit. A **bound component** is a side that is a bound group
+(a two-member binary, or a multi-level subtree).
+
+The two rules divide the jurisdiction (author's decision 2026-12-21, merging the
+criteria): within the gate's scope — ≥ 1 bound component, bound non-degenerate
+outer orbit, BTLogH groups, mode 1 — the tidal gate alone decides on top of the
+distance limit and the slowdown (κ) rule is not consulted; everywhere else the
+legacy rule (distance limit, tight-orbit branch, κ gate) applies unchanged. The
+distance limit is shared by both branches (a member beyond r_crit leaves the
+neighbour sphere, so the outer tidal perturbation on it is unknown; in PeTar it
+leaves the hard domain).
+
+```
+grouped = (d ≤ r_crit) && { gate scope:  R_min > R_c(type, N_s)
+                           otherwise:    apo_o ≤ r_crit || kappa_org ≥ 1e-2 || kappa-exempt-at-start }
+```
+
+| candidate pair (A, B) | condition | tidal gate |
+|---|---|---|
+| R0 tight | bound outer orbit with a_o(1+e_o) ≤ r_crit | in gate scope the gate decides (a tight outer orbit gives a large R); plain pairs: legacy groups them regardless of perturbation |
+| R1 penetrating (orbit crossing) | r_peri,o ≤ r_apo,out of the bound components | evaluated like R2 (2026-12-21, v1.4): a crossing candidate has a large R by construction, so it merges and BTLogH integrates it — the paper's position that BTLogH, with ds adjusted from the tree and the e-auto-adjusted step, handles unstable as well as stable systems; only a genuinely weak tide (a light perturber, R below R_c) stays split |
+| R2 hierarchical | bound outer orbit, ≥ 1 bound component, group g_func = BTLogH | R_min > R_c(type, N_s) |
+| R3 everything else | plain pairs, unbound (hyperbolic) or degenerate outer orbits, LogH groups, mode 0 | not evaluated (legacy) |
+
+The gate can merge what the κ rule would split (a compact hierarchy under a strong
+external perturbation — unit test S8 and the cluster seeds 1, 2, 3, 5, 7 exercise
+this corner); it never splits a plain pair or a binary, which are out of its scope.
+
+R_min = min over bound sides k of (M_other/M_k)(r_apo,own,k/r_peri,o)³
+— the tide on each side's own (root) orbit, in the paper's normalization (a
+plain binary side is the binary itself; a deeper side contributes its outermost
+internal orbit — its deeper levels are judged by their own nodes, see below).
+K_enc was removed 2026-12-21 (v1.4): penetrating candidates are
+evaluated like hierarchical ones — with ds adjusted from the tree and the
+e-auto-adjusted step for deep pericenters, BTLogH handles non-hierarchical
+systems as well (the paper's "no switch back" position), and a crossing orbit
+has a large R by construction, so the gate's own formula decides; the earlier
+exemption was a no-op for the common cases and took the encounter regime out
+of the criterion's jurisdiction (cluster seed 1: one penetrating candidate now
+gated, max |dE/E0| 5.7e-6 -> 1.6e-6, the other six seeds bitwise unchanged).
+
+Type: **S–B** = one bound component that is a plain binary + a single;
+**B–B** = two plain binaries; **higher** = any multi-level component.
+Descriptors are O(1) reads of the binary-tree nodes (`m1, m2, semi, ecc,
+getMemberN, isMemberTree`): each side of a candidate contributes its own (root)
+orbit. The break side additionally walks the tree bottom-up and checks every
+internal node the same way (`tidalGateNode`, 2026-12-22: the per-node
+evaluation replaced the former whole-subtree summaries — the tightest-apocenter
+walks and the `groupSwitchAccum*` functions were deleted); a failing level
+breaks the group one tree level per adjust (the surviving branch stays a
+group, the per-level cascade).
+
+### 3.2 Threshold model
+
+**Status 2026-12-18 — calibrated under the paper-cap convention, not validated in
+the cluster regime.** The entries below come from isolated runs with the
+Hermite cap dt_max = P_min/3 (a merged group lands every third inner orbit) and
+`-e 1e-4`. The cluster test (§6.7, executed marker in P3) shows that this is not
+the production regime: with dt_max ≈ 1.5–16 P_out the gate's split decisions
+cost 5× the wall time of the distance rule and carry 20–1700× its energy error,
+and the isolated long-block re-measurements (dt_max = 8 P_out) reverse most of
+the accuracy comparisons (lessons 2026-12-18). Mode 0 stays the default; the
+recalibration is open item 1.
+
+R_c = R_c(type, 32) · (N_s/32)^(-slope),   slope = 4 (v1.3, 2026-12-21)
+
+- R_c(type, 32): S–B 3e-7 (paper); B–B 3.0e-6 since 2026-12-22 — the
+  production-regime scan (open item 1) replaced the paper's 1.6e-3, which
+  over-splits under the production stepper (higher-order uses the B–B
+  boundary until scanned). The paper's boundary summary defines the
+  criterion by R alone.
+- slope: one log-log factor carries the whole resolution dependence. The
+  paper's tests: the H4 error does not depend on the substep number while
+  the BTLogH error is set by it, so the crossing scales as one factor of
+  N_s; slope 4 reproduces the paper's B–B crossing 1.6e-3 → 5e-6 from
+  N_s = 32 to 128 (ln 320 / ln 4 = 4.2). At the production ds_scale = 1
+  the boundary is exactly the base value. Replaces the v1/v1.2
+  three-entry tables (the 64/128 entries were measured in the paper-cap
+  calibration convention, lessons 2026-12-17/12-20) and the v1.1
+  eccentricity multipliers (retracted 2026-12-20).
+- Error control is delegated, not encoded in the boundary: a merged group
+  that turns out under-resolved is corrected by the AR energy threshold
+  (the step controller shrinks ds, which also lowers R_c through the
+  factor above), while the split side's error cannot be improved by any
+  step size (the paper: H4 does not become more accurate with smaller AR
+  steps). Merging is therefore the preferred side near and below the
+  boundary. A round-off-limited monitor
+  (`docs/ar-controller-roundoff-floor_notes.md`) is a separate mechanism
+  and does not enter this boundary or its step scale.
+- Cluster validation of v1.3: the 7-seed window (t = 0.5, default -e) is
+  bitwise identical to the 2026-12-20 fixed-default runs (max |dE/E0|
+  1.0e-6 … 2.2e-4); `--ds-scale 0.5` (N_s = 64) on seed 6: max |dE|
+  1.7e-8, 9 gate decisions against 655, 11 s wall against 79 s — the
+  boundary moves below the IC hierarchies, they all merge and the
+  toggling stops.
+
+No hysteresis band: a dead zone makes the decision history-dependent and the
+loop is traversed in one direction only (the reverse integration keeps the
+group until the far edge), i.e. it is itself time-asymmetric.
+
+### 3.3 Single-time evaluation and complementarity
+
+- Evaluate the predicate on the snapshot at `time_` in mode 1: own state
+  (corrected) and the partner's state at the same time — the corrected one
+  when it stepped in this block, otherwise the predicted one (`pred_`, at
+  `time_` after `predictAll(time_next)`); never a stale `particles[j]` for
+  the orbit — the κ estimate keeps the partner's stored force fields (the
+  one-time copies carry no corrected acc/pot).
+  Mode 0 keeps the legacy inputs.
+- One predicate for formation and break at **all member counts** (author's
+  decision 2026-12-17): the break side applies the κ gate to ≥ 3-member
+  groups too; the `_start_flag` exempts the κ test at the first adjust only,
+  the tidal gate applies from the start.
+- **The distance rule stays** (author's decision 2026-12-17): a group is
+  broken when d > r_crit, exactly as today. Wide eccentric hierarchies with
+  r_peri,o < r_crit < r_apo,o therefore keep two transitions per outer orbit
+  in both modes; making these transitions time-symmetric is the purpose of
+  the tiers of §4, and the chatter cases are their benchmark (TS6). No
+  group-extent radius is needed.
+- The κ gate keeps its legacy input (instantaneous m1 m2/d³): with the
+  distance rule it is evaluated at d ≈ r_crit on both sides and Π_in only
+  grows inwards, so it cannot churn along the orbit at a fixed external
+  field. The apocenter-based input is an optional refinement, not in v1.
+
+### 3.4 Options and code changes
+
+- `HermiteIntegrator`: each side of a candidate is a binary-tree node
+  directly (`tidalGate` takes the two node pointers, each side's total mass,
+  and the pair orbit; a single particle side passes a null pointer -- it has
+  no orbit of its own); `tidalGateNode` evaluates one tree node with O(1)
+  reads of that node (`isMemberTree`, `getMemberAsTree`, `m1`, `m2`, `semi`,
+  `ecc`) and is used both for the group root (the break side) and for every
+  internal node in the bottom-up pass; the caller precomputes the gate and
+  `groupedCriterion` takes the result -- within the gate's scope the gate
+  alone decides (the slowdown rule is not consulted), elsewhere the legacy
+  rule applies. The `GroupSwitchSide` struct and its fill helpers
+  (`groupSwitchFillSide`, `groupSwitchFillSidesRoot`) were removed 2026-12-22:
+  every field they collected is a direct node read (the side mass falls back
+  to the node's `m1+m2` when the caller's c.m. mass is not positive).
+  The parameters live in `HermiteManager` under `AR_G_FUNC` (declared like
+  the other members and initialized in the constructor list); nothing is
+  added to the binary dumps or to the output columns (they appear in the
+  startup summary), so the log layout is unchanged. The class carries no
+  diagnostic state: the decision trace (`GroupSwitchTrace`), the transition
+  audit (flag and pre-transition energy, `countGroupsMemberGe`,
+  `getEnergyErrorRelative`), the trace rate-limit memory and the force
+  merge/split override (`group_switch_r2_force`) of the earlier versions
+  were removed on 2026-12-21 — the integrator has no test- or print-only
+  member, and `ADJUST_GROUP_DEBUG` is back to its pre-gate content.
+- `hermite.cxx` options (BTLogH build): `--group-switch <0|1>` (needs
+  `--g-func 1`), `--group-switch-rc-sb`, `--group-switch-rc-bb`,
+  `--group-switch-rc-slope` (v1.3, 2026-12-21: the twelve boundary options
+  of v1/v1.2 are replaced by these three — the paper value per type plus
+  one step-scale slope; `--group-switch-kenc` was removed with the
+  exemption), plus the three e-auto-step options of the AR driver
+  (`--ecc-auto-step`, `-e`, `-de`), which need `--g-func 1` when armed.
+  The diagnostic and test options (`--group-switch-trace`, `--audit`,
+  `-r2`) are gone. The matched controls of the tests use the boundary
+  itself: `--group-switch 1 --group-switch-rc-sb 1e30
+  --group-switch-rc-bb 1e30` keeps every gated candidate apart and the
+  boundary `1e-30` merges every gated candidate — bitwise identical to the
+  former `--group-switch-r2 2` / `1` on the seed-6 cluster window.
+- Mode 0 (legacy) must stay bitwise identical (default until P3 passes).
+
+## 4. Time symmetry: is the current switching strictly time-symmetric?
+
+No. The predicate is a time-even function of its arguments (that was the
+2026-10-01 unification), but the switching is not:
+
+1. Mixed-time inputs (§2): the partner's stale state depends on its step
+   history, which differs between time directions.
+2. The predicate is sampled at adaptive block-step boundaries of the active
+   particles, and each transition resets the step sequence. The Hermite grid
+   is not palindromic and differs between representations (an isolated merged
+   group has a c.m. step of up to dt_max; unmerged, the inner c.m. and the
+   outer single step on the outer orbit).
+3. Formation and break gates differ for ≥ 3-member groups (§2).
+4. The transition map is not an involution ("how", not "when"): ds, κ
+   schedule, AR step phase and Hermite steps are re-derived at each event;
+   measured O(1e-3)·E_bin net injection per event (lessons 2026-09-30,
+   2026-10-03).
+
+**Why the start-OR-end rule works for the e-auto-step.** There the step grid
+is fixed in s, identical in both time directions, and the refinement does not
+move the grid; only the corridor-entry step pays trial + redo
+(`integrateOneStepEccAutoStep`). The set of refined steps is direction-
+independent by construction.
+
+**What the same rule gives in the Hermite layer.** Take a common grid and C
+the predicate, true once the pair is inside the switching surface:
+
+| scheme | forward: group exists on | reverse: group broken at | mismatch |
+|---|---|---|---|
+| today (C at the end only) | [t_{n+1}, …) (C first true at t_{n+1}) | t_n (C first false) | 1 step |
+| start OR end, no rollback | [t_{n+1}, …) (same) | t_{n−1} (the step ending at t_n is kept because C(t_{n+1}) is true; the step ending at t_{n−1} has C false at both ends) | 2 steps |
+| start OR end + rollback at both ends | [t_n, …) (redo the step as a group from t_n) | t_n (trial group step, C false at both ends, roll back and break at t_n) | 0 on a common grid |
+
+So the span rule without rollback shifts the mismatch rather than removing
+it; with rollback it mirrors exactly — but only on a common grid. In the
+Hermite layer the rollback is well-defined only when both partners share the
+step (same previous time); otherwise the partner has stepped in between and
+its state at the step start is gone unless every active particle's pre-step
+state is kept. And the grid is not common: the singles' steps, the group
+c.m. steps and the step-reset at each transition all break it. Strict time
+symmetry would additionally need a time-symmetric block-step selection and an
+involution transition map — both outside this plan. The measured palindrome
+record agrees: after the 2026-10-01 unification the event **times** mirrored,
+yet the per-event injection stayed ("criterion symmetric ≠ transition
+symmetric").
+
+**Recommended path (tiers, each gated on measurement):**
+
+- **T1 — state-function predicate on one-time inputs** (§3.3; part of P1).
+  The distance rule stays, so wide eccentric hierarchies still transition
+  twice per orbit (author's decision); T1 makes every transition a
+  state-function event evaluated at one time, with formation and break
+  complementary at all member counts. Cost: nothing extra.
+- **T2 — check cadence of merged groups** (optional): for R2 groups with
+  a_o(1+e_o) > r_crit cap `info.dt_limit` at P_o/K (K ~ 30) so the break
+  check samples the outer-orbit timescale, mirroring the existing
+  wide-binary `dt_limit` logic. Removes the up-to-dt_max delay of the break
+  side. Cost: more time-synchronization landings.
+- **T3 — span rule with trial-and-rollback** (e-auto-step pattern) for the
+  distance-driven transitions (all regimes), and only for partners sharing
+  the step. Feasible in principle (AR `backupIntData/restoreIntData`, H4
+  `integrateToTimeList`, `reverseVelocities` exist) but needs Hermite-level
+  backups of the actives, redo of forces/neighbours, multi-particle
+  generality. It addresses "when" only. Decide after P0a/TS6: adopt only if
+  the event-time mismatch is shown to dominate the palindrome residual over
+  the "how" injection.
+
+## 5. Phases (standalone `hermite.btlogh` only)
+
+**P0 — baselines and calibration** (PeTar Simulation Engineer, debug mode;
+scripts tracked under `sample/test/`, runs launched detached with
+skip-if-exists and a `commands.log`; scratch output directory). The baseline
+runs use mode 0 of the new binary, after the bitwise-identity check of P1.
+
+- P0a Palindrome/event-mirror baseline of the **current** criterion on the
+  TS6 ICs (S–B and B–B chatter cases, the flyby cases of
+  `sample/test/group_transition_bench.sh`, 8 cases + `--scan`). Metrics:
+  |t_form − t_break| of matched events, endpoint residual of the mirrored
+  initial state, energy error, events per outer orbit; κ = 1 and
+  `--dt-max-power 8` configurations (lessons recipe).
+- P0b Calibration of R_c in the H4 configuration (TS2/TS3 grids plus
+  TS4 g–h): slowdown on with `--slowdown-ref` 1e-6 and 1e-4 and an explicit
+  `--slowdown-timescale-max` (its default is time-end — lessons 2026-10-03);
+  cap-free Hermite (x = ∞); N_s = 256 for B–B; (R, e_o) at fixed r_peri,o;
+  small (2+1)+1 and (2+2)+1 grids. Deliverable: table
+  R_c(type, N_s, x, κ on/off, e_o) with the crossing brackets.
+- P0c Legacy cluster baseline: the TS7 ICs in mode 0 with the audit on →
+  baseline energy error at the decision times, cost and switching counts;
+  census of the hierarchies that reach d ≤ r_crit (type, R) to confirm the
+  benchmark exercises both sides of the crossing.
+
+**P1 — criterion v1 and e-auto-step wiring** (conductor): §3.1–3.4 in mode 1
+behind the option, mode 0 default; options, trace and audit; the three
+e-auto-step options of `sample/AR/ar.cxx` in `hermite.cxx` (author's
+decision 2026-12-17; the method is what makes merged BTLogH groups
+competitive in KL cycles); TS1 unit tests; regression: mode 0 bitwise
+identical to the pre-change binary on the four Hermite targets
+(`binary_logh.sh`, `fewbody_hermite.sh`, `triple_*` samples, the bench, the
+HANDOFF LogH-inert check).
+Executed 2026-12-17 (v1): gate, unified break-side slowdown test, one-time
+partner state, options, edge-triggered veto trace, audit, e-auto-step options;
+mode 0 bitwise identical to HEAD on 8 cases (rerun after the review
+fixes); unit test 128/128 (double and MPFR variants);
+`group_transition_bench.sh` 8/8; PeTar compiles; `hermite.mpfrc` builds and runs
+again (qualified `std::sqrt`/`std::abs` on `Float` → unqualified, bit-identical
+for double). Review (PeTar Reviewer): no
+code defect in mode 0 or the gate; its should-fix items are folded into §6.
+Trace, audit and force override were removed on 2026-12-21 (§3.4).
+
+**P2 — criterion correctness** (Engineer runs; Reviewer verdict): TS2–TS6
+with the P0b table; adjust the table and re-run the affected grids if TS2/TS3
+do not reproduce the paper's brackets.
+Executed 2026-12-17 together with P0b (isolated campaign, ~1400 runs; the first
+campaign with the root slowdown factor t_end/P_out was superseded — lessons
+2026-12-17). Table v1 reproduced the paper's brackets at N_s = 32 (S–B
+(2.7e-7, 9e-7), B–B (9e-4, 2.7e-3)) and for B–B at N_s = 128 ((2.7e-6, 9e-6),
+merged floor 2.4e-9), with the paper's anchor errors within a factor 3 (top
+cell split 5.9e-5 against 6e-5); it failed for S–B at N_s = 64 / 128 (crossing
+one cell higher) and for eccentric outer orbits (crossing ×50 / ×3 / ×3
+higher) → table v1.1 (§3.2; mechanism and values in
+`legacy_group_criteria_notes.md`, gate section). Re-run of every auto run whose
+decision can change: decision = table in all runs, ε_auto ≤ 2 min(ε_split,
+ε_merge) in every standard cell except the noisy B–B row at N_s = 64; secondary
+knobs (perturber mass, inner mass ratio, e_in, coupled B–B): auto merges and
+is 1.1× … 1e5 better than split; KL quadruple: auto splits (6.4e-10 against
+0.14; the e-auto-step does not rescue the merged KL in the driver, 0.16);
+slowdown on leaves the crossings unchanged; K_enc sweep 24/24 rows consistent;
+unstable triple and quintuple bitwise identical in both modes; chatter: the
+gate removes the sub-crossing transitions (ts6a at N_s = 32, ts6b: 10 → 0
+formations at the error of the split representation), palindrome event times
+mirror as in mode 0 (mirror error ~3e-5, endpoint residuals equal). Mode 0 of
+the v1.1 binary bitwise identical to the v1 binary on 10 isolated cases; unit
+test 139/139 (double and MPFR). The B–B columns were then measured the same
+way (table v1.2): the N_s = 64 crossing sits at (2.7e-5, 9e-5) in a
+three-realization replicate grid — one cell above the paper's entry, the
+single-realization grid being non-monotonic inside the adjacent cells — and
+eccentric outer orbits move the B–B crossing ×10 / ×10 / ×3.1 from e_o = 0.3
+(e_o = 0.2 unchanged) → B–B e_o factor and the `--group-switch-eo-g-bb*`
+options. Re-run of every auto run whose decision can change (86 runs; 1503
+runs in the v1.2 campaign, 38 grids): decision = table in every grid,
+ε_auto ≤ 2 min(ε_split, ε_merge) in every standard cell except two
+boundary cells of single-realization grids and the cap-free rows (controller,
+§3.2); mode 0 of the v1.2 binary bitwise identical to the v1 binary on 4
+cases; unit test 146/146 (double and MPFR).
+
+**P3 — cluster benchmark** (Engineer; Reviewer): TS7 main matrix, then the
+secondary sets; verdict on accuracy, cost and switching against mode 0.
+Executed in part 2026-12-17/18 (IC generator v3, 7 seeds, t_end = 60, quiet v1.2
+build; `/tmp/gs_bench_ts7v3`): **fail for table v1.2 — default not flipped.**
+Wall time to t = 1 (seed 2): distance rule 140 s, forced merge 166 s, gate 722 s,
+forced split 743 s; the split candidates' centres of mass resolve the outer
+orbit with Hermite steps (`H4_step_group` 73×, `H4_force_single` 24×,
+`AR_step_tsyn` 22×) and restart their AR integration at every landing (1.1e6
+controller interventions in 0.3 time units, all within 5 steps after a
+restart). Energy error at equal output times: 20–1700× the distance rule in 4
+of the 5 comparable seeds (seed 6 t = 1: 6.3e-5 against 3.7e-8; seed 7: 4.2e-4
+against 9.3e-7); transitions themselves are clean in both modes (jump ≤ 5e-9).
+The distance rule has its own failures in the same runs: `adaptive ds below
+time resolution` aborts at the default `-e` in 4 of 7 seeds by t ≤ 7 (recovery
+pairs at `-e 1e-8`), percent-level errors in two seeds, and 8.8e4 controller
+interventions per 0.3 time units on the merged hierarchical groups — the same
+limit cycle that gives 1e-2 … 0.5 in isolated long blocks, diluted in the
+cluster by the binding-energy/total-energy ratio. The gate runs were stopped at
+t ≤ 8 (partial output kept); the distance-rule baseline continues to t = 60.
+
+**P4 — time-symmetry decision**: T2/T3 go/no-go from P0a and TS6.
+
+**P5 — docs and release** (conductor): reference note for the implemented
+mechanism (this plan keeps open items and pointers only), skill assets
+(option table, binary-scenario map, HANDOFF), lessons, `release.note`,
+`VERSION` — each commit with the author's explicit confirmation.
+
+**Deferred — PeTar migration** (§9): opens only after P2 and P3 pass and the
+author signs off (§10, item 7).
+
+## 6. Test design
+
+Conventions for all tests:
+
+- Driver `hermite.btlogh` with `--g-func 1`. Inputs come from a tracked
+  generator, never from `~/localdata`: `sample/test/group_switch_bench.py gen`
+  (isolated hierarchies from orbital elements with the Kepler → Cartesian
+  mapping of `COMM::Binary::orbitToParticle`; cluster ICs with fixed seeds
+  via `... bench.py cluster`).
+  Generator self-check: P_in = 1.99e-4 for a = 1e-3, m = 0.9 + 0.1, and
+  q = r_apo,in (m₃/(M₁₂ R))^{1/3} (q = 0.424 ↔ R = 9.0e-8, 0.0913 ↔ 9.0e-6,
+  6.3e-3 ↔ 2.74e-2).
+- Runner and analysis: `sample/test/group_switch_bench.py run` (pattern of
+  `group_transition_bench.sh`: case list, skip-if-exists, `commands.log`,
+  detached launch) and `sample/test/group_switch_bench.py summarize` on
+  `sdar.HermiteData` after the stdout pre-filter (SKILL "Hermite Output:
+  Pre-Filtering Required"; physical time = `Time + Time_offset`;
+  `--print-width ≥ 28`). The four tool files of the former layout
+  (ic / cluster_ic / bench.sh / analyze) were merged into this one tool
+  2026-12-22, byte-identical outputs on every subcommand.
+- ε = max |ΔE/E₀| over the run, cross-checked against an energy recomputed
+  from the printed states with rows at r < 0.5 a excluded (NOTES §18.5).
+- Isolated systems: `-t 10 P_o`, about 200 outputs per run, `--slowdown-ref 1e-60`
+  (κ = 1), `--dt-max-power` = largest power of two ≤ P_min/3 (2^-14 at the
+  base inner binary), `-e 1e-4`, `--r-group` = 1.25 r_apo,o (the legacy rule
+  merges the whole system: representation "merge"), `--r-neighbor-over-group 100`
+  (one perturber, no cost).
+- `--slowdown-timescale-max P_o/2` in every isolated run (2026-12-17): the root
+  of an unperturbed multi-member group otherwise gets the slowdown factor
+  timescale_max/P_o regardless of `--slowdown-ref` (`SlowDown::calcSlowDownFactor`,
+  `pert_out == 0` branch; the driver default timescale maximum is time-end),
+  which dilates the whole group — a merged run lived about one outer orbit
+  instead of ten and the KL-type cases showed no secular evolution. The AR driver
+  keeps the root factor at 1 by itself.
+- Representation under test: legacy ("merge"), forced split (`--group-switch 1
+  --group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30`, bitwise the former
+  `--group-switch-r2 2`) and auto at fixed r_group, r_neighbor and acc₀
+  offset (matched control — an r_group sweep changes the Hermite step
+  controller too).
+
+### 6.1 TS1 — unit tests of the gate (`sample/test/group_switch_test.cxx`; executed
+2026-12-17 with the v1.2 table; 170 checks 2026-12-20 after the
+eccentricity-factor default was retracted to 1; 137 checks 2026-12-21 after the
+diagnostics were removed — the audit section and the override checks are gone,
+S3 shows the gate on crossing candidates through the boundary and a light
+perturber; 143 checks 2026-12-22 after the criterion moved onto the tree nodes
+(S9 rewritten for the per-level cascade, two checks added; double and MPFR
+143/143, and mode 0 and mode 1 bitwise identical to the previous build on the
+seed-6 cluster window); 144 checks 2026-12-22 after the rc_bb default moved to
+the production scan value 3e-6 (S2 bracket re-centred around it, S10 boundary
+values updated; double and MPFR 144/144)
+
+- R_min, r_peri,o and the type against analytic values for the paper's base
+  triple and quadruple.
+- Complementarity: for 2-, 3- and 4-member trees the formation decision on
+  (A, B) equals the break decision on the merged tree over sweeps of d, e_o
+  and m₃ (the gate does not depend on d).
+- Tidal gate: R_min against the analytic value for the paper's base triple
+  binary of each component; penetrating candidates gated like hierarchical
+  ones; S–B / B–B / higher typing from tree shapes; mode 1 never merges what
+  mode 0 splits.
+- Tidal gate end-to-end (driver level): an initial triple with R < R_c is
+  split at the first adjust in mode 1 and kept in mode 0; a binary and a
+  single within r_crit merge in mode 1 when R > R_c and stay apart when
+  R < R_c.
+- Time-evenness: same decision after negating all velocities (jerk included).
+- κ gate: passes with no external field (pot = 0), acts with one; a pair
+  accepted at r_crit passes everywhere inside the sphere at a fixed external
+  field (Π_in grows inwards).
+- Threshold: the power law in N_s (clamped at N_s = 1); N_s = 32/ds_scale.
+
+### 6.2 TS2 — S–B tidal grid (paper §4.4, first column)
+
+IC: m₁ = 0.9, m₂ = 0.1, a_in = 1e-3, e_in = 0.9; m₃ = 1 on a circular orbit;
+q from R on the 1–3–9 grid 9e-10 … 2.7e-2 (16 cells); all orbits at
+apocenter. Matrix: × N_s ∈ {32, 64, 128} (`--ds-scale 1, 0.5, 0.25`) ×
+× representation ∈ {split, merge, auto}. Checks per cell:
+1. reproduction — ε_split and ε_merge within ×3 of the paper's ε_H4 and
+   ε_BT, and ε_split/ε_merge crosses 1 inside the paper's bracket
+   (2.7e-7–9e-7) at each N_s. A merged group inside the Hermite driver lands
+   on every c.m. block step (dt_max = 0.31 P_in here), so ε_merge carries a
+   landing overhead the paper's AR-driver runs did not have; if it exceeds
+   ×3, first compare ε_merge with the AR driver on the same IC to separate
+   the landing error from the representation error;
+2. decision — the auto run reproduces bitwise the forced representation it
+   decided on, merge above and split below `R_c` (48 cells; decided from the
+   trace until 2026-12-21, since from the equality with the forced runs);
+3. accuracy — ε_auto ≤ 2·min(ε_split, ε_merge) in every cell.
+
+### 6.3 TS3 — B–B tidal grid
+
+Two identical binaries (0.9 + 0.1, a = 1e-3, e = 0.9) on a circular orbit;
+same grid, N_s and checks, with the B–B brackets (S32 9e-4–2.7e-3,
+S64 9e-6–2.7e-5, S128 2.7e-6–9e-6).
+
+Executed 2026-12-17 under the paper-cap convention only (tables in
+`docs/legacy_group_criteria_notes.md`); the same grids at dt_max = 8 P_out
+(`GS_BLOCK_POUT=8`, `-e 1e-10`, N_s = 32, 2026-12-18) give the reversed
+comparison recorded in open item 1 (§10) — they are diagnostics of item 1,
+not a validation of the v1.2 table.
+
+### 6.4 TS4 — secondary knobs (S32 and S128)
+
+R fixed at 9e-6 (triple) / 9e-5 (quadruple) unless stated; auto vs split vs
+merge, reported, with the auto-decision check of TS2. (a) m₃ ∈ {0.1, 1, 10,
+100} with q ∝ m₃^{1/3}; (b) inner mass ratio 9:1, 8:2, 5:5; (c) e_o ∈ {0,
+0.3, 0.6, 0.9} at fixed q; (d) e_in ∈ {0, 0.9, 0.99}; (e) strongly coupled
+B–B of §4.2.1 (r_peri,o = 3.3 r_apo,in, e_o = 0.3): auto must merge and stay
+within 2× of ε_merge; (f) KL quadruple of §4.2.2 at S128 (R₁ ≈ 4.4e-5, e_o =
+0.5, i = 90°), auto with and without `--ecc-auto-step 8`: without it the
+merge is the worse representation (≈ 2.9e-4 vs split 4.8e-8), with it
+≈ 1.4e-7 — and evidence that the option fires in the driver (`AR_step`
+differs from the run without it; the sample triple never arms it, inner
+  e = 0.78 < 0.99); the e-auto-step variant is the forced merge (`merge_eas`):
+  the gate splits this case (R_min = 4.4e-6 is the heavy binary's value, R₁ of
+  the light binary is 4.4e-5), so an "auto with e-auto-step" run would equal
+  the split run; (i) e-auto-step with slowdown on (author's request 2026-12-17):
+the slowdown test system of §4.4 (κ_ref = 1e-6, one t_KL) with
+`--ecc-auto-step 8` at S32/64 (S128 needs ~12 h per run in the Hermite driver;
+no slowdown-off run: ~1e9 AR steps per run) against H4-SD6 and the
+BTLogH-SD6 values of the paper — the combination was never measured; (g) slowdown
+on (`--slowdown-ref` 1e-6 and 1e-4, explicit timescale max) on the TS2/TS3
+grids → the κ > 1 brackets; (h) cap-free Hermite (`--dt-max-power` such that
+only the criterion limits) → the x = ∞ row.
+
+### 6.5 TS5 — regime boundary and regression
+
+(a) Pericenter / inner-apocenter sweep, q/r_apo,in = 1 … 6 (case names
+`ts5a_kenc_*`): penetrating (q ≤ r_apo,in) and hierarchical candidates are gated
+alike since the K_enc withdrawal; R = (r_apo,in/q)³ is far above the boundary in
+every row, so auto ≡ legacy in all cells and differs from the forced split
+(confirmed on a production-flag build, 2026-12-21). (b) Unstable triple and quintuple of §4.5 (ICs
+from the generator): the isolated triple is bitwise identical in both modes
+(no external field, the slowdown gate always passes); the quintuple may
+differ — with other bodies present, the break-side slowdown gate (now applied
+to ≥ 3-member groups) can split a wide group that mode 0 kept on distance
+alone — so compare within gates and report the first differing row. (c) `group_transition_bench.sh`: identical in mode 0,
+reported in mode 1. (d) Mode 0 against the pre-change binary: bitwise
+identical on the smoke scripts and the LogH-inert check.
+
+### 6.6 TS6 — transitions and time symmetry
+
+The distance rule stays, so the tiers of §4 are measured on the chatter
+systems:
+
+(a) S–B chatter above the crossing: R = 9e-6 (q = 9.1e-4), e_o = 0.9
+(r_apo,o = 1.7e-2), r_crit = 2.4e-3, κ = 1 — both modes merge inside r_crit
+and split outside: two transitions per outer orbit; the per-orbit energy
+error growth, |t_form − t_break| of matched events and the endpoint residual
+are the baseline for T2/T3. (b) Chatter removed by the gate: S–B with
+a_in = 2e-6 (r_apo,in = 3.8e-6), q = 1e-3, e_o = 0.9, same r_crit (R = 5.5e-8
+< 3e-7), and B–B with r_apo,i = 1.9e-3, q = 9.1e-4, e_o = 0.9 at N_s = 32
+(R₁ = 9e-6 < 1.6e-3): mode 0 gives two transitions per orbit, mode 1 none,
+with the error of ε_split. (c) Palindrome (`--reverse-at` at an output
+boundary, `--dt-max-power 8`) on (a): event-time mirror and endpoint
+residual, mode 0 vs mode 1 — pass if mode 1 is not worse. (d) Threshold
+crossing: ICs straddling R_c (and the KL quadruple whose r_apo,in changes
+over the cycle): the gate flips the decision once and introduces no extra
+transition near the threshold.
+
+### 6.7 TS7 — small cluster with primordial binaries (N < 1000)
+
+**IC** (`sample/test/group_switch_bench.py cluster`, seeds tracked):
+
+- Plummer sphere in virial equilibrium, G = 1, M = 1, N-body units
+  (E = −1/4, t_cr ≈ 2.8); N = 500, equal masses (author's decision
+  2026-12-17: no N variation). Optional set B: power-law mass function
+  0.2–10 (r_group is mass-scaled by `setRGroupAndNeighbor`).
+- Primordial binaries for 10% of the stars: thermal e truncated at 0.9, a
+  log-uniform over a_h/10 … 3 a_h with a_h = 2G⟨m⟩/(3σ²) ≈ 8e-3 at N = 500
+  (σ² = 1/6), so the population straddles the hard/soft boundary; r_group
+  = 1e-3 keeps the R0 binaries ≥ 10× harder than a_h.
+- Primordial hierarchies around a fraction f_hier of the binaries (0.4):
+  every third one single–binary (a star joins the binary), the others
+  binary–binary; prograde coplanar, e_o ∈ [0, 0.5] ([0.2, 0.5] for
+  single–binary, a remnant of the eccentricity factor of the table version). They are
+  candidates of the criterion by construction: outer pericenter
+  q_o = (0.3 … 0.5) r_group (log-uniform; apocenter inside r_crit, no
+  distance-rule churn) and pericenter / inner-apocenter ratio
+  f = q_o / r_apo,in log-uniform around the boundary of the type —
+  20 … 45 for single–binary (R = 0.5 f⁻³ = 6e-5 … 1e-5, chosen around the
+  eccentricity boundary 1.5e-5 of the table version; with the paper boundary
+  3e-7 the whole window lies above it, so these candidates all merge unless
+  the window is re-centred — open with item 1),
+  3.05 … 7 for binary–binary (R = f⁻³ = 3.5e-2 … 3e-3 around 1.6e-3; the
+  two inner binaries share the eccentricity and are 0.7 … 1 times as wide
+  as each other, so that R_min = f⁻³ ρ³ spans both sides — the tide on the
+  tightest binary sets R_min, a much tighter second binary puts every
+  candidate below the boundary) — with the inner semi-major axes following
+  from f (a_in = q_o/(f(1+e_in)), clamped to 2e-6 … 1e-4). Census over
+  7 seeds under the table version: 18 single–binary candidates (13 merge /
+  5 split), 45 binary–binary (21 / 24); under the paper boundary all
+  single–binary candidates merge. The first design (a_in 3e-5 … 1e-4, f = 2.5 … 60, e_o ∈ [0, 0.5])
+  left only candidates with R ≥ 2.7e-4, all above the single–binary boundary
+  (lessons 2026-12-17).
+- Hermite input: `N`, particle lines (`mass x y z vx vy vz 0`), then the
+  group line listing only the binaries with apo ≤ r_group (R0); the
+  hierarchies are not pre-merged — the criterion must assemble them.
+
+**Run matrix** (matched control: same IC and options, only `--group-switch`
+differs): `--r-group 1e-3`, `--r-neighbor-over-group 40` (r_neighbor = 0.04,
+≈ 0.02 stars inside at the N = 500 Plummer centre), `--dt-max-power 7`,
+`--slowdown-ref 1e-6`, `--slowdown-timescale-max 4 dt_max`, `-t 60`
+(≈ 21 t_cr; 100 in the first campaign, whose tight hierarchy binaries made
+the runs 3–4 h).
+
+- main: N = 500, 7 seeds, N_s = 32, mode 0 vs 1; timing runs with a build
+  without `AR_COLLECT_DS_MODIFY_INFO` (that debug flag's unbuffered warning
+  output took a third of the wall time) and without `ADJUST_GROUP_DEBUG`
+  (that macro's `geidCalcEtotTrue` writes the group members back at every
+  group change, so such builds follow a different trajectory from the first
+  block on — lessons 2026-12-21; the runs of this matrix before that date
+  used debug builds); seeds
+  whose default-e runs hit the pre-existing `adaptive ds below time
+  resolution` abort are repeated as `-e 1e-8` matched pairs;
+- secondary: set B; N_s = 128; `--slowdown-ref 1e-4`; `--ecc-auto-step 8`;
+  forced controls (boundary `1e-30` / `1e30`, bitwise the former
+  `--group-switch-r2 1|2`) on one seed.
+
+**Metrics** (per run, from the log): accuracy — the energy error of the
+output-time series (maximum, final value, growth); until 2026-12-21 the
+transition audit was available (`GSA:` lines: ε before and after every
+transition of a group with ≥ 3 members; median, 90th percentile and maximum
+of ε_before, its time series and the per-transition jump ε_after − ε_before
+by kind, merge/split × S–B/B–B) and gave the attribution recorded in open
+item 1a (break + re-form purity ≤ 4.4e-16 in 3700 events);
+`Large_energy_error` lines and `--n-step-max` hits as context; cost —
+`prof_tot[s]`, `prof_AR[s]`, `prof_H4_single[s]`, `prof_H4_group[s]`,
+`prof_adjust[s]`, `prof_init[s]`, `H4_step_single/group`, `AR_step`,
+`AR_step_tsyn` (synchronization share), `H4_force_*`; switching —
+`break_group`, `new_group`, `merge_group`, transitions per unit time of
+≥ 3-member groups; structure — number and (a, e) distribution of binaries and
+hierarchies at the end from the printed snapshots.
+
+**Analysis and pass criteria** (author's decisions 2026-12-17: error is the
+core, efficiency must not regress, switching frequency is reported only):
+
+- paired per seed (same IC, only `--group-switch` differs); the runs
+  decorrelate after a few crossing times, so the comparison is statistical
+  over the 5 seeds, and the first t_cr allows a trajectory-level check.
+- accuracy (core): the energy error of mode 1 is not worse than that of
+  mode 0 — maximum and final |dE/E0| over the output times (until
+  2026-12-21: the error at the decision times, median / 90th percentile /
+  maximum of ε_before and the per-transition jump by kind).
+- efficiency: median wall time of mode 1 ≤ 1.1× mode 0 (about the same or
+  not slower), measured in runs of the same seeds without diagnostics (each
+  audited event of the former audit variants cost two O(N²) energy sums);
+  `AR_step`, `AR_step_tsyn` and the profile columns reported. Count one-step
+  form→break pairs (pairwise chaining: a third object joining a growing
+  candidate is gated against its original partner only).
+- switching: `break_group`/`new_group` reported, no pass/fail.
+- sanity (loose, N = 500 fluctuates): both modes complete without
+  step-limit aborts; the IC census (`group_switch_bench.py cluster`) shows
+  candidates on both sides of R_c.
+
+## 7. Validation matrix
+
+| test | layer | pass criterion |
+|---|---|---|
+| TS1 | unit | all cases |
+| mode 0 | regression | bitwise identical (smoke scripts, bench, LogH-inert) |
+| TS2, TS3 | criterion | reproduction within ×3; crossing inside the bracket; decision = table; ε_auto ≤ 2·min |
+| TS4 | criterion | reported; KL and slowdown-on cases set the e-auto-step defaults (§10.3) |
+| TS5 | regime boundary | mode 1 ≡ mode 0 outside the gate's scope; unstable cases bitwise identical |
+| TS6 | symmetry | gate removes sub-crossing chatter; palindrome not worse than mode 0 |
+| TS7 | cluster | error at the decision times not worse; wall time ≤ 1.1×; both complete |
+
+## 8. Risks
+
+- The thresholds come from κ = 1 runs with a P_min/3 cap and one perturber;
+  a cluster run has slowdown on, one global dt_max and many perturbers.
+  Mis-assignment up to ~1 dex in R until P0b and TS4 g–h are done — hence
+  mode 0 default.
+- The distance rule stays: wide eccentric hierarchies above the crossing
+  still transition twice per outer orbit in both modes; their cost and error
+  are unchanged until the tiers of §4 act (TS6 measures them).
+- KL-driven eccentricity bursts put inclined B–B systems on the H4 side of
+  the tabulated crossing (§4.2.2: R₁ ≈ 4.4e-5, H4 better by 6000× at S128);
+  with the e-auto-step wired into the driver the merged run reaches 1.4e-7,
+  but its interplay with slowdown is unmeasured (TS4 i).
+- R oscillates within an inner orbit by ~(a_in/r_o)² and over a KL cycle by
+  (1+e_in)³ ≤ 8: systems sitting on R_c may switch once per KL cycle.
+- Unifying the ≥ 3-member break gate changes the behaviour of existing wide
+  groups (they can now break by predicate, not only by distance): the bench
+  and the sample scripts are the regression set.
+- Merging B–B at N_s = 32 below R_c costs up to 1e6 in error (floor 1e-5 vs
+  1e-11); the cluster test is where this would show.
+- Cluster chaos makes the comparison statistical, and a few very tight
+  binaries can dominate the AR cost in both modes: read the profile columns,
+  not the total alone.
+
+## 9. Deferred phase: PeTar migration
+
+Opens after P2 and P3 pass and the author signs off. Inputs collected while
+scoping (kept here so they are not lost):
+
+- Why the distance rule stays (author, 2026-12-17): a member beyond r_in
+  leaves the changeover region, so the split is mandatory there as well.
+- Domain: PeTar defaults r_group to 0.8 r_in and asserts
+  r_search_group ≤ r_in; hierarchies with r_peri,o > r_in live in the tree +
+  tidal-tensor channel, which the paper did not test. A sticky R2 group needs
+  a break-side d-limit beyond r_crit and detection beyond r_group at step
+  boundaries (persistent groups across hard steps, or a per-group search
+  radius r_apo,in(M_other/(M_comp R_c))^{1/3}) — an architecture decision.
+- Hermite cap: PeTar has no P_in/3 cap (dt_max = dt_soft): calibrate R_c for
+  criterion-limited Hermite, or add a per-group cap via `info.dt_limit`.
+- PeTar re-applies the distance rule at every global step
+  (`adjustGroups(true)`); tidal tensor vs merged groups wider than r_group;
+  BSE interrupts with longer-lived merged groups; `--ar-group-switch …`
+  options; validation by extending T3, the functional smoke and a cluster
+  comparison. An energy diagnostic called inside an adjust must skip events
+  with pending interrupt credit (`sd_kick_credit_pending`): the energy call
+  would drain it before the break accounting drops it unsubtracted (found
+  with the former transition audit).
+
+## 10. Open items
+
+The decisions of 2026-12-17 are folded into §3 (distance rule kept, unified
+break gate, legacy κ input), §4 (staged tiers), §5 (e-auto-step wiring, P0
+after the build), §6 (N = 500 only, error at the decision times as the core
+metric, efficiency not slower, loose sanity) and §9 (PeTar deferred).
+Remaining:
+
+1. **Recalibration in the production regime** (opens the loop again): the
+   paper-cap convention (`dt_max = P_min/3`, `-e 1e-4`) re-starts the AR
+   integrator every 0.3 P_in and measures restart noise; with
+   `GS_BLOCK_POUT=8` (dt_max = 8 P_out, 80 P_out, `-e 1e-10`, N_s = 32,
+   diagnostic `/tmp/gs_bench_iso_lb10`, summary `/tmp/gs_lb10.md`) the
+   picture reverses — max |dE/E0| over the run, split / merged: S–B
+   (circular) 4.1e-7 … 7.6e-5 / 1.4e-8 … 1.5e-7, merged more accurate by
+   30–1000× in every cell except R = 2.7e-6 (equal) and unusable from
+   R = 2.7e-3 (time runaway, item 1a); S–B e_o = 0.3 / 0.6 / 0.9:
+   3.2e-5 … 4.3e-5 / 1.5e-7 … 8.7e-7, merged better by 40–300×; S–B with
+   circular inner orbits (e_in = 0, one case): 6.0e-9 / 9.7e-8, split better
+   by 16×; B–B (circular) 3.1e-7 … 1.2e-3 / 1.1e-6 … 8.9e-5, split better
+   by 3.6–240× up to R = 2.7e-6, merged better by 5× at 9e-5, merged
+   unusable in the other cells; B–B e_o = 0.5: split 1.1e-5 … 2.1e-3, merged
+   unusable everywhere. The merged side also depends on the tolerance
+   (1e-2 … 0.5 at 1e-4, 2e-5 … 3e-4 at 1e-8, 1e-8 … 1e-7 at 1e-10, at
+   2.6e5 … 1.6e6 interventions) while the split side does not (e_in = 0.9
+   4e-5 … 7e-3 raw, e_in = 0 3.3e-7, no interventions); the split
+   representation is 6–50× faster in isolation and 5× slower in the
+   cluster. Needed: an e_in dimension and a cost term in the criterion (the
+   split representation pays O(N) force per outer-orbit step in a cluster),
+   and item 1a first — the merged branch cannot be calibrated while its
+   runs leave the time grid. Any bias near the crossing: towards merging.
+   Post-fix confirmation (2026-12-20, ts7v4, after the abort fix `c61cdc9`):
+   clean re-run, 7 seeds x m0/m1 at the default `-e`, t = 0.5,
+   single-threaded — 14/14 complete, no abort; the reversal stands:
+   max |dE/E0| over the window is 2x … 1e4x larger in m1 (m1 1.4e-4 …
+   3.4e-4 against m0 1e-8 … 8.2e-5; seeds 1, 5, 6 the worst), m1 1–10x
+   slower (30–168 s against 14–108 s). The verdict was not an artifact of
+   the aborts; the error levels sit at the controller-event scale (item 1a),
+   so the comparison still measures landing-frequency x controller noise,
+   not representation quality. Resolved (2026-12-20, later): the m1 excess
+   is the split representation's monopole error (attribution in item 1a)
+   and its driver was the v1.1 eccentricity multiplier — the default is
+   retracted to 1 (the paper's R-only criterion); with it the same window
+   gives max |dE/E0| 1.0e-6 … 1.9e-5 in 6/7 seeds (bitwise the runtime
+   eo = 1 validation), the transition count drops to the m0 level (655
+   against 651 at seed 6, 1082 with the v1.1 default), and seed 2 stays at
+   2.2e-4 (a separate eta-dependent Hermite-side mechanism). The
+   recalibration of the remaining T entries in the production regime stays
+   open.
+   Regime split of the mechanism (2026-12-21, production-flag builds, 7 seeds,
+   t = 0.5): the m0/m1 gap is dominated at the cluster's R range (B–B around
+   1e-3) by the split representation's step-invariant error — the cluster eta
+   scan improves m1 only weakly and saturating (seed 3 m1: 1.9e-5 at eta 0.1,
+   7.0e-6 at 0.01, 4.7e-6 at 0.0025, while m0 drops 4.2e-7 -> 6.2e-8), like
+   the quadruple invariance (eta, slowdown cap, dt_max leave 2.55e-4
+   unchanged); the step-dependent part dominates instead at small R (long-block
+   bottom cells 4.1e-7 against the paper cap's 1.4e-10). With the B–B boundary
+   at 1e-5 instead of the paper's 1.6e-3 the two worst seeds return exactly to
+   the m0 numbers (error and transition counts). The recalibration must run
+   under the production stepper; the recalibrated boundary is expected to be
+   weakly eta-dependent at the B–B range.
+   Boundary scan (2026-12-22, production flag build, default eta, t = 0.05,
+   7 seeds, B–B window re-centred to R 1e-7 … 5e-5; IC generator
+   `sample/test/group_switch_bench.py cluster --f-outer-bb 21 215 --f-hier 0.2`
+   (N = 500), driver flags as the seed-6 cluster smoke with `-t 0.05 -o 6`,
+   single-threaded): the U-shape minimum sits
+   at rc_bb ~ 3e-6 — median m1/m0 error ratio 0.27 (bb1e-6 0.31, bb3e-7 0.35,
+   bb1e-5 0.40; the paper value 1.6e-3 over-splits, see the t = 0.5 comparison
+   above), worst-seed error 1.0e-6 against m0's 1.65e-6, group transitions 946
+   against 1115. Default rc_bb = 3e-6 applied 2026-12-22 (bracketed
+   1e-6 … 1e-5; `HermiteManager` constructor and the driver IOParams), pending
+   the longer-t confirmation before the mode-default flip; the S–B
+   default stays 3e-7 (the scan population's S–B candidates all lie above it;
+   the long-block data put the production S–B crossing below the grid). The
+   scan used the pre-refactor build; the per-node refactor is bitwise
+   decision-identical on this S–B/B–B population, so the values carry over.
+   Validation of the 2026-12-22 struct removal (same session): mode 1 with
+   the old boundary `--group-switch-rc-bb 1.6e-3` is bitwise identical to the
+   pre-removal build on the seed-6 window, mode 0 likewise, and mode 1 at the
+   new default is bitwise identical to the scan's bb3e-6 seed-6 run (the
+   out.log profile columns `prof_*[s]` are wall-clock fields embedded in every
+   data row and must be stripped before any bitwise comparison -- see
+   lessons-learned 2026-12-22); the gate call stream (5.5M calls, print-
+   instrumented copies) agrees call by call.
+1a. **AR step controller in long blocks** (prerequisite of item 1 and of the
+   PeTar migration): merged BTLogH groups intervene once per inner orbit
+   (step grows 2–3× per orbit, halved at pericenter), 92k interventions per 80
+   outer orbits in isolation; the cluster aborts were the round-off floor of
+   the monitor (item 1b, fixed 2026-12-18). In longer blocks
+   still the merged runs leave the time grid — ts3_13 (B–B, R = 2.7e-3,
+   `-e 1e-4`) records its end at t = 32 instead of 0.57 after one
+   `integrateToTime` call of 2.9e7 steps, ts2_15 (S–B, R = 2.7e-2, `-e 1e-10`)
+   passes t = 2.4 of 0.18 in 75 s, ts3_04 (B–B, R = 9e-8) needs 75 s for
+   t = 0.036 of 98. The same triple in the AR driver gives 1e-9 over 80
+   orbits with no intervention — start from the driver-level difference in
+   the initial step (20×, lessons 2026-12-17) and the control parameters, and
+   add an end-time check to the run integrity test. The oversized Kepler ds
+   estimate of non-hierarchical few-body groups after a (re)start is the
+   second controller item. Third: with a slowed root the first step after
+   a restart is rejected with a larger error (T5: κ_root = 20.8 gives 570
+   against 3.6 times the tolerance at κ_root = 1, same ds, i.e. the same
+   step in the slowdown frame — the estimator uses the real period for the
+   root and is correct by design, see `calcEffectivePeriod` /
+   `calcBLogHDsIter` / `calcPertScale` in `information.h`); a restart
+   effect to be measured, not under-resolution (the κ_root ~ 1e13
+   paper-cap regime was not re-measured), see
+   `docs/ar-controller-roundoff-floor_notes.md`. Attribution of the 1e-4
+   energy errors of the cluster runs (2026-12-20, measured): not AR-internal
+   (sum over the groups of their real-frame internal energy deviation
+   ≤ 3e-7), not injected at transitions (break + re-form purity ≤ 4.4e-16 in
+   3700 events), not carried by the redone steps kept above the tolerance
+   (signed sum ≤ 2e-6; the first jump of seed 6 occurs with none), not
+   Hermite truncation (η/2, η/4 and dt_max 2^-7/2^-9/2^-11 give the same
+   magnitudes and early on identical values). It is the split-hierarchy
+   representation error: while the outer orbit of a hierarchy is followed by
+   the Hermite part under the group's monopole force only, the tidal work on
+   the inner group (`etot_ref_ += dt * sum m v.pert`) has no counterpart on
+   the perturber side. Isolated quadruple (two binaries a = 6.5e-5, e = 0.5,
+   outer a = 4.5e-4, e = 0.3; `--r-group 2e-4`): split max|dE| = 2.55e-4,
+   identical for η = 0.1/0.025, slowdown cap 1/600 and dt_max 2^-7/2^-10;
+   merged into one n4 group 9.7e-9; pure Hermite 9.7e-6. In the cluster the
+   IC defines 15 pair groups: m0 merges them into n3/n4 groups, m1 keeps
+   them as κ = 1 binaries whose companions orbit at a_out ~ 5e-4, so m1 is
+   exposed from t = 0 (1e-5 within the first dt_max, oscillating by
+   1e-5 … 9e-5 on the outer-orbit time scale) and m0 only during temporary
+   splits (seed 1 at t ~ 2.25: -5e-4/+2.6e-4 against the reference shift
+   -8.2e-4/+2.95e-4 of binary 302/443). Consequence for this plan: the
+   total-energy metric of the m0/m1 comparison measures how long hierarchies
+   stay split, i.e. the merge threshold itself, not integrator quality. Open:
+   (i) give the split representation its multipole reaction (force on the
+   perturbers from the members plus the matching potential-energy term) or
+   compare with a representation-aware metric (orbital elements against a
+   reference); (ii) the restart first-step effect above; (iii) the
+   acceptance rule after one reduction (6.2e5 redone steps above the
+   tolerance in 2.4 time units, median 2.1 ×, 99% 21 ×, max 377 ×; see
+   `docs/ar-controller-roundoff-floor_notes.md` §6).
+1b. **`adaptive ds below time resolution` abort**: root-caused and fixed
+   2026-12-18, commit `c61cdc9` (round-off floor of the step controller
+   energy monitor) — mechanism in
+   `docs/ar-controller-roundoff-floor_notes.md`,
+   regression in unit test S12 of `sample/test/group_switch_test.cxx`. Still
+   open under it: the κ_root / ds-estimator mismatch of the paper-cap regime
+   (κ_root ~ 1e4 … 1e13, not re-measured; track with item 1a), and the
+   1e-3-scale discrete energy jumps of the cluster runs that are independent
+   of the AR tolerance (seed 2: the jump at t ≈ 1.24 disappears at
+   `--eta-4th 0.01`, others appear later — Hermite side, not attributed).
+2. **Higher-order systems**: the higher-order type uses the binary–binary
+   boundary until the P0b mini-grids (re-measured in the regime of item 1).
+3. **e-auto-step defaults in the Hermite driver** (n_sub, e_thr, ΔE; on or
+   off by default when `--group-switch 1`) — after TS4 (f, i).
+4. K_enc: withdrawn 2026-12-21 — see §3.1 and lessons-learned 2026-12-21.
+5. **Time-symmetry tiers** T2/T3 after P0a and TS6.
+6. **Default flip** to mode 1 after P3.
+7. **PeTar phase**: separate go/no-go after P3 (§9).
+8. **Commit scope** (needs the author's confirmation; updated 2026-12-22 after
+   the first slice landed): already committed — `block_time_step.h` (MPFR
+   sqrt, `69f0e7c`), `src/AR/symplectic_integrator.h` (round-off floor,
+   `c61cdc9`), and the non-criterion slice `b449057` (e-auto-step wiring,
+   `ar-controller`/`etot_sd`/sidecar notes, `BUG_*.md`, two lessons entries,
+   the SKILL ecc-auto-step and reverse-at rows). The remaining criterion
+   commit: `src/Hermite/hermite_integrator.h`, the group-switch option
+   blocks of `sample/Hermite/hermite.cxx`, the unit test
+   `sample/test/group_switch_test.cxx` with its Makefile targets, the bench
+   tool `sample/test/group_switch_bench.py` (gen / cluster / jobs / run /
+   summarize; the former four tool files merged into it 2026-12-22), this plan,
+   `docs/legacy_group_criteria_notes.md` (gate section and values), the
+   SKILL `--group-switch` row, `minimal-question-sets.md`, `HANDOFF.md`,
+   `binary-scenario-map.md`, the `AGENTS.md` documentation-listing line, the
+   group-switch lessons entries (and the category reorganization that
+   created the Hermite Driver / Group Switching Criterion categories); keep
+   the two untracked `docs/*.pdf` out; bump `VERSION` in the same commit
+   (SDAR has no `release.note`).
+
+## 11. References
+
+- Paper: `~/write/Astrophysics/BTLogH/r1/paper.tex` §4.4 (`sec:boundary`,
+  Eq. `eq:tide`), §4.2.1 (`sec:bb_coupled`), §3.6 (`sec:ds_ecc`), §4.2.3
+  (`sec:peri_guard`); `REVISION_NOTES.md` §10.27–10.28, §18.1–18.9, §19.
+- Data: `~/localdata/SDAR_BLogH/trisb_scan/` (stems `tide.*`, `tri.v2.*`,
+  `bbt.*`; superseded cap sets listed in NOTES §18), `quadgc.*` (§10.27),
+  notebook `SDAR_btlogh_vs_h4.ipynb`.
+- Code: `src/Hermite/hermite_integrator.h` (`groupedCriterion` ~L537,
+  `checkBreak` ~L2168, `checkNewGroup` ~L2258, `adjustGroups` ~L2477,
+  `initialIntegration` ~L2588), `src/Hermite/ar_information.h`,
+  `src/Hermite/neighbor.h` (`checkGroupResolve`: groups are always resolved),
+  `src/AR/slow_down.h`, `src/AR/information.h` (`r_break_crit`, N_s =
+  32/ds_scale), `src/AR/symplectic_integrator.h`
+  (`integrateOneStepEccAutoStep`), `sample/Hermite/hermite.cxx` (options:
+  `--n-step-max`, `--ds-scale`, `-e`, `--slowdown-ref`,
+  `--slowdown-timescale-max`, `--reverse-at`, `--r-group`,
+  `--r-neighbor-over-group`, `--dt-max-power`, `--g-func`),
+  `sample/Hermite/ar_interaction.h` (`calcAccPert`: the perturber set is the
+  group's neighbour list), `sample/test/group_transition_bench.sh`,
+  `sample/test/analysis_ustabtri_btlogh.py` (analysis precedent). Deferred
+  phase: PeTar `src/hard.hpp`, `test/validation/README.md` T3.
+- Notes: `docs/legacy_group_criteria_notes.md`, `docs/ecc-auto-step_notes.md`
+  §3.4, `.github/skills/sdar-fewbody-integration/assets/lessons-learned.md`
+  entries 2026-09-29 … 2026-10-03.

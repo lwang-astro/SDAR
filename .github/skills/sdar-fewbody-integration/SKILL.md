@@ -202,6 +202,7 @@ Other tunables — `-o`, `-r`, `-k`, `-i`, `--ds-scale`, `--dt-min`, `--slowdown
 | `-G` | float | Gravitational constant — see Gate 3; must match the unit system | 1.0 (Henon) |
 | `-e` | float | Relative energy error limit for AR | 1e-10 |
 | `--g-func` | int | g-function mode, `hermite.btlogh` build only: 0 = standard LogH (default, bit-identical to the plain build), 1 = BTLogH, 2 = auto (rejected for BTLogH) | 0 |
+| `--group-switch` | int | group switching: 0 = distance rule (default, bit-identical to the pre-option build); 1 = candidates with a bound component and a bound outer orbit (hierarchical or orbit-crossing) merge only above the tidal-strength boundary R_c = base·(N_s/32)^(-slope) with `--group-switch-rc-sb` 3e-7, `--group-switch-rc-bb` 3e-6 (production-regime scan 2026-12-22; the paper value 1.6e-3 holds in the paper-cap regime), `--group-switch-rc-slope` 4 — the slowdown rule keeps governing pair formation and plain binaries (BTLogH build, needs `--g-func 1`) — mechanism: `docs/legacy_group_criteria_notes.md` (gate section); open items: `docs/h4-group-switch-tidal-criterion-plan.md` | 0 |
 | `--ecc-auto-step` | int | n_sub substeps near a leaf pericenter (BTLogH build, needs `--g-func 1`) — see `docs/ecc-auto-step_notes.md` | 0 (off) |
 | `--reverse-at` | float | physical time to negate all velocities in memory (palindrome test) | off |
 
