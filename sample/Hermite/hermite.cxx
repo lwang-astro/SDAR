@@ -61,6 +61,11 @@ public:
 #ifdef AR_G_FUNC
     COMM::IOParams<int>     g_func_option;
 #endif
+#ifdef AR_ECC_AUTO_STEP
+    COMM::IOParams<int>     ecc_auto_step;
+    COMM::IOParams<double>  ecc_auto_step_e;
+    COMM::IOParams<double>  ecc_auto_step_de;
+#endif
 #ifdef USE_MPFRC
     COMM::IOParams<int>     mpfr_digits;
 #endif
@@ -109,6 +114,11 @@ public:
 #endif
         , g_func_option      (input_par_store, 0,                  "g-func",          "time transformation (g) function mode;  0: standard LogH - sum of all pair potentials;  1: " AR_G_FUNC_METHOD_NAME AR_G_FUNC_AUTO_DESC)
 #endif
+#ifdef AR_ECC_AUTO_STEP
+        , ecc_auto_step      (input_par_store, 0,                  "ecc-auto-step",    "ecc-auto-step (BTLogH only): subdivision factor for AR steps whose span meets a leaf pericenter corridor;  0 or 1: off","requires --g-func 1")
+        , ecc_auto_step_e    (input_par_store, 0.99,               "ecc-auto-step-e",  "ecc-auto-step eccentricity threshold (arm above this leaf eccentricity)")
+        , ecc_auto_step_de   (input_par_store, 0.3,                "ecc-auto-step-de", "ecc-auto-step corridor half-width (eccentric anomaly, radians)")
+#endif
 #ifdef USE_MPFRC
         , mpfr_digits         (input_par_store, 30,                 "mpfr-dights",          "dights for MPFR precison")
 #endif
@@ -136,6 +146,11 @@ public:
             {slowdown_timescale_max.key,   required_argument, &h4_flag, 14},
 #ifdef AR_G_FUNC
             {g_func_option.key,            required_argument, &h4_flag, 21},
+#endif
+#ifdef AR_ECC_AUTO_STEP
+            {ecc_auto_step.key,            required_argument, &h4_flag, 41},
+            {ecc_auto_step_e.key,          required_argument, &h4_flag, 42},
+            {ecc_auto_step_de.key,         required_argument, &h4_flag, 43},
 #endif
             {reverse_at.key,               required_argument, &h4_flag, 22},
 #ifdef SLOWDOWN_MASSRATIO
@@ -229,6 +244,20 @@ public:
                         abort();
                     }
 #endif
+                    opt_used += 2;
+                    break;
+#endif
+#ifdef AR_ECC_AUTO_STEP
+                case 41:
+                    ecc_auto_step.value = atoi(optarg);
+                    opt_used += 2;
+                    break;
+                case 42:
+                    ecc_auto_step_e.value = atof(optarg);
+                    opt_used += 2;
+                    break;
+                case 43:
+                    ecc_auto_step_de.value = atof(optarg);
                     opt_used += 2;
                     break;
 #endif
@@ -429,6 +458,16 @@ int main(int argc, char **argv){
     ar_manager.interaction.interrupt_detection_option = iop.interrupt_detection_option.value;
 #ifdef AR_G_FUNC
     ar_manager.g_func = iop.g_func_option.value;
+#endif
+#ifdef AR_ECC_AUTO_STEP
+    // ecc-auto-step (default off); designed and validated for the BTLogH product g only
+    ar_manager.ecc_auto_step = iop.ecc_auto_step.value>1 ? iop.ecc_auto_step.value : 1;
+    ar_manager.ecc_auto_step_e = iop.ecc_auto_step_e.value;
+    ar_manager.ecc_auto_step_de = iop.ecc_auto_step_de.value;
+    if (ar_manager.ecc_auto_step>1 && iop.g_func_option.value!=1) {
+        std::cerr<<"Error: --ecc-auto-step >1 requires --g-func 1 (BTLogH): the method is designed and validated for the BTLogH product g only.\n";
+        abort();
+    }
 #endif
 
     // store input parameters

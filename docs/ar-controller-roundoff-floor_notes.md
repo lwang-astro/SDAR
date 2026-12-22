@@ -172,11 +172,18 @@ CM-frame AR driver (relative coordinates, no cancellation) does not abort.
   κ-branch mechanism of the paper-cap regime (κ jumps when the third body
   enters or leaves the neighbour list and `gt_drift_inv` changes sign;
   analysed 2026-11-18 in the author's root note
-  `BUG_adaptive_ds_negative_gt_drift.md` and the lessons of that date). There
-  κ_root from the cap or the empty-neighbour fallback is not in the BLogH ds
-  estimator, so the first step after a restart is under-resolved by κ_root
-  (20.8 in T5); open, plan item 1a of
-  `docs/h4-group-switch-tidal-criterion-plan.md`.
+  `BUG_adaptive_ds_negative_gt_drift.md` and the lessons of that date).
+  Design check against `information.h` (2026-12-20): the BLogH ds estimate
+  uses the real period for the root — κ_root enters only as a candidate for
+  the fastest level through κ_root·P_out, never the minimum for
+  κ_root ≥ 1 — and the perturbation modulates ds only through
+  `calcPertScale`. With a slowed root the step is therefore the same step in
+  the slowdown frame as with κ_root = 1 (T5: same ds, 17.6 steps per
+  slowdown-frame inner orbit); only the first step after a Hermite-block
+  restart carries a larger error (570 against 3.6 times the tolerance), a
+  restart effect whose origin is open (plan item 1a of
+  `docs/h4-group-switch-tidal-criterion-plan.md`), not resolution. An
+  earlier wording called it under-resolution by κ_root; retracted.
 - Scope of the cure, measured 2026-12-20 on the same four isolated cases in
   the standalone AR driver (single call to t = 0.05, unmodified source):
   LogH (no TTL) and plain TTL (no g-function) abort just like the BTLogH

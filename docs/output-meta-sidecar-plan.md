@@ -75,6 +75,6 @@ Layered, solver-neutral in SDAR; PeTar keeps its file-format semantics.
   (read via `SDARData`) and the stdout ASCII stream carries per-record varying
   group counts - `HermiteData` concise reads stay kwargs-explicit for now; a
   hermite-side AR-style sidecar or a dedicated dump would close it.
-- **O5** `hermite.mpfrc` sample variant fails to build (pre-existing mpfr
-  `sqrt(Float)` error in `src/Hermite/block_time_step.h`); fix independently
-  if mpfr sample coverage is needed.
+- **O5** closed 2026-12-17: `hermite.mpfrc` builds again (the failing calls were
+  qualified `std::sqrt`/`std::abs` on `Float` in `src/Hermite/`; now unqualified,
+  guarded by `sample/test`'s `group_switch_test.mpfrc`).

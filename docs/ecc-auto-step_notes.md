@@ -5,11 +5,12 @@
 > current AR code. No open items. It replaces the plan
 > `docs/ecc-auto-step-plan.md` (2026-11-05 → 2026-12-15; first spelled
 > `peri-guard-subdivision-plan.md`), which was closed and deleted 2026-12-15.
-> **最后更新**: 2026-12-15
+> **最后更新**: 2026-12-17
 
 ## 1. What it is
 
-A runtime option of the standalone AR integrator, **BTLogH builds only**. When
+A runtime option of the standalone AR and Hermite drivers (`sample/AR/ar.cxx`,
+`sample/Hermite/hermite.cxx` since 2026-12-17), **BTLogH builds only**. When
 a leaf binary with eccentricity above a threshold $e_{\rm thr}$ is within
 $\Delta E$ (eccentric anomaly) of its periapsis, the integration step is
 executed as $n_{\rm sub}$ identical substeps of $\Delta s/n_{\rm sub}$ instead
@@ -55,7 +56,8 @@ option refines only the steps that contain a pericenter passage.
 ### 3.1 Compile-time scope
 
 All feature code — the three manager fields, the gate, the subdivision
-function and (in `sample/AR/ar.cxx`) the options — is under
+function and (in `sample/AR/ar.cxx` and `sample/Hermite/hermite.cxx`) the
+options — is under
 `AR_ECC_AUTO_STEP`, which is defined only when `AR_G_FUNC_BTLOGH` is defined.
 LogH and BLogH binaries have neither the fields nor the options ("option … is
 not defined"). The fields sit in the manager's `writeBinary` scalar block, so
@@ -84,6 +86,13 @@ entered only when the option is armed, the group runs the BTLogH product g
 (`g_func_on`), and the step is neither a time-synchronization landing nor a
 boundary-truncated step. In `ar.cxx`, `--ecc-auto-step >1` together with
 `--g-func != 1` aborts with an explicit error (no silent disabling).
+
+The Hermite driver sets the same three manager fields
+(`ar_manager.ecc_auto_step*`); its AR groups step through `integrateToTime`
+(group loop of `HermiteIntegrator`), so the selection above applies unchanged
+and the many time-synchronization landings of the Hermite layer are never
+refined. `hermite.cxx` aborts on `--ecc-auto-step >1` without `--g-func 1`
+like `ar.cxx`.
 
 ### 3.3 Gate: `calcEccAutoStepNSub()`
 
@@ -173,8 +182,9 @@ of ±2–3×); the window and quiet-run conclusions are mechanism-level.
   former `--peri-guard*` names are rejected everywhere, and
   `--ecc-auto-step >1` with `--g-func 0` aborts.
 - **Builds:** the four `sample/AR` targets, the mpfrc and non-CM variants, the
-  `sample/Hermite` targets, `sample/test`, and PeTar (its MT flags define
-  `AR_G_FUNC_BTLOGH`).
+  four `sample/Hermite` targets (incl. `hermite.mpfrc`, fixed 2026-12-17),
+  `sample/test` (incl. `group_switch_test.mpfrc`: BTLogH + MPFR), and PeTar (its
+  MT flags define `AR_G_FUNC_BTLOGH`).
 
 ## 7. Retained limitations and scope
 
@@ -185,9 +195,11 @@ of ±2–3×); the window and quiet-run conclusions are mechanism-level.
 - The remainder after refinement is not reduced by $n_{\rm sub}>8$ or by a
   wider $\Delta E$; lowering $e_{\rm thr}$ helps at a cost that follows the
   gated fraction.
-- Not wired into `sample/Hermite/hermite.cxx` or PeTar: their AR groups carry
-  the manager fields with the default (off). The interaction with the
-  slowdown factor ($\kappa>1$) has not been validated.
+- Wired into `sample/Hermite/hermite.cxx` 2026-12-17 (`--ecc-auto-step`,
+  `-e`, `-de`; default off as in `ar.cxx`); not wired into PeTar: its AR
+  groups carry the manager fields with the default (off). The interaction
+  with the slowdown factor ($\kappa>1$) is measured in the Hermite driver by
+  TS4 (f, i) of `docs/h4-group-switch-tidal-criterion-plan.md`.
 - Step counts in the logs exclude the substeps.
 - BTLogH restart dumps written by binaries built before the feature are
   unreadable (manager layout).

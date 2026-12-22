@@ -612,8 +612,8 @@ gauge only). Implemented in the Hermite diagnostic layer:
 - SDAR samples: `sample/test`, `sample/AR` build; `sample/Hermite`
   (double) builds and runs the triple case to t=1 — the fix is dead
   code without BSE kicks (pending ≡ 0, arithmetic unchanged). The
-  `hermite.mpfrc` variant fails to build on pre-existing unqualified
-  `sqrt` calls (untouched lines; last successful build 2026-09-28).
+  `hermite.mpfrc` variant failed to build at the time (calls were qualified
+  `std::sqrt`; fixed 2026-12-17, the target builds and runs again).
 - PeTar functional smoke `bse-galpy` on the clean installed fixed
   binary: all checks pass.
 

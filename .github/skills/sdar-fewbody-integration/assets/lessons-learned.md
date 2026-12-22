@@ -108,6 +108,14 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: 排查任何 gauge/记账类 bug 前：(a) 先看该二进制的 Makefile DEFS 与 `git status`（本次顺带确认未提交 peri-guard 改动默认关闭、无关）；(b) note/注释里的参数→状态推断先用现成诊断打印核实（sd/sd_org/pert_in/pert_out/n_ptcl 都在 Negative_step 行里）；(c) 拿不准哪个 `#ifdef` 分支生效时，用一次性 worktree 加 TEMP-DIAG print 直接观测，不靠静读推断。
 
+### 2026-12-17: 【std::sqrt/std::abs 对 mpfr::mpreal 不编译】MPFR 目标不在常规回归集里——新增的限定调用让 `hermite.mpfrc` 断构建两个多月无人发现
+
+**Mistake**: `hermite.mpfrc` 自 2026-09-28 后再未成功构建：2026-10-03 的 ADJUST_GROUP_DEBUG 插桩（`hermite_integrator.h` geid 块）和 2026-10-13 的退化分支 crossing bound（`block_time_step.h`）写了 `std::sqrt(Float)`，2026-12-17 新增的 `std::abs(Float)`/`std::sqrt` 再添 3 处；mpfrc++ 只在命名空间 `mpfr` 提供带默认舍入模式的 `sqrt`/`abs`（`mpfr::sqrt(const mpreal&, mp_rnd_t = ...)`），限定调用 `std::sqrt` 永远找不到——直到它挡住 `make install`（install 捆绑全部 target）才暴露。旁证：`docs/etot_sd_ref_corruption_fix_notes.md` 当时的记录写成“unqualified sqrt calls”，实际是限定调用，没人复现看错误。
+
+**Root cause**: (1) `Float` 是类型别名（double 或 mpreal），`std::` 数学函数只对内建类型有重载，mpreal 靠 ADL——`std::sqrt/std::abs/std::cos(Float)` 在 double 下合法、在 MPFR 下必炸；(2) 回归矩阵只编译默认 target 与 AR 的 mpfrc 变体，不含 Hermite 的 mpfrc；(3) 文档记录以讹传讹。
+
+**Prevention rule**: ① SDAR 代码里对 Float 一律写**非限定** `sqrt(x)`/`abs(x)`/`cos(x)`（double 下解析到同一个 `::sqrt`，逐位不变；mpreal 下走 ADL）——magnitude 要绝对无歧义时用符号判断 `(x<0?-x:x)`；② 动过 `src/Hermite/` 后把 `make -C sample/Hermite build/hermite.mpfrc` 和 `make -C sample/test build/group_switch_test.mpfrc`（BTLogH+MPFR 的全积分器实例化，已在 `sample/test` 的 `all` 里）纳入回归；③ 文档里写“X 构建失败”时贴第一条错误信息，别凭记忆写原因。
+
 ### 2026-12-18: 【诊断和网格没有单次时间预算——S–B / B–B 的单次测试应 ≤ 1 分钟】
 
 **Mistake**: 为定位 abort 又发射了多小时的单次运行：星团 N = 500 跑到 t = 60（2–5 分钟 / 时间单位，单次 1–5 小时）、带 `AR_COLLECT_DS_MODIFY_INFO` 的诊断构建（每个 run 写出 2 GB stderr，单是打印就占去前 10 分钟）；诊断做了近 2 小时才给结论。
@@ -131,7 +139,6 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 **Root cause**: 未查（OMP 调度相关的浮点归约顺序是候选）；同类现象见 2026-11-03 条（PeTar BSE kick 在 OMP 下逐 run 不可复现）。旁证：单线程下重复运行的物理列逐位一致，只有 `[s]` 墙钟列不同。
 
 **Prevention rule**: ① 对比运行固定 `OMP_NUM_THREADS=1`，并发数 ≤ 核数；② 参考与新版各重复一次、核对物理列逐位一致后再下结论；③ out.log 的 md5 / diff 先去掉带 `[s]` 的列（2026-08-27 条的同类）。
----
 
 ## AR Integrator & Time Synchronization
 
@@ -335,10 +342,17 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Mistake**: 把 Hermite driver 里的 `adaptive ds below time resolution` abort 归到 slowdown（邻居列表为空 → pert_out = 0 → κ 取上限），并在 `-e 1e-10` 下反复重跑星团去找证据。
 
-**Root cause**: 逐步能量监视量 E_sd = ekin_sd + epot_sd − etot_sd_ref 用组的**绝对坐标**计算：一对近抛物线双星（a ~ 3–5e-5，e ≈ 0.99998–0.999996，近心点 r_p ~ 2e-10 … 6e-10，来自紧凑层级的偏心率激发）离组原点 |x| ~ 4e-4，相对距离在每次 drift 回写时带 ε|x|/r ~ 1e-10 … 1e-9 的相对舍入，与容差 1e-10 同量级；缩小 ds 不降低这个噪声，控制器在近心点把 ds 连降 6–8 个量级，dt = ds/gt 落到时间地板 4ε·max(|t|, |t_end|) 之下 → abort。判据：κ_root 强制为 1（`--slowdown-timescale-max 1e-6`）时 seed 3 / 5 仍在第一块 abort；无扰动体的孤立复现在根 slowdown 开 / 关两种设置下 abort 时刻相同；30 位 MPFR 构建同 IC 零次控制器干预；CM 框架的 AR driver 同 IC 不 abort（那里地板只有 2ε）；seed 5 的 abort 组所有节点 κ = 1、pert_out = 0，误差停在 1.0–2.2 × 容差、不随 ds 下降。另一种机制才是 slowdown 的：`--slowdown-ref` 极小 + `--slowdown-timescale-max` 极大时（论文 cap 约定），无邻居的组 κ_root = timescale/period 取到 ~1e13（2026-11-18 条、BUG note 的签名：gt_drift_inv ~ −1e-11、time = 0）；κ_root 不进 BLogH 的 ds 估计器，重启后第一步欠分辨 κ_root 倍（T5 三体：κ_root = 20.8 时每内轨 0.83 步、首步误差 570 × 容差；κ_root = 1 时 17.6 步、3.6 × 容差），κ_root ~ 1e13 时完全失控。这一机制本次没有重测。
+**Root cause**: 逐步能量监视量 E_sd = ekin_sd + epot_sd − etot_sd_ref 用组的**绝对坐标**计算：一对近抛物线双星（a ~ 3–5e-5，e ≈ 0.99998–0.999996，近心点 r_p ~ 2e-10 … 6e-10，来自紧凑层级的偏心率激发）离组原点 |x| ~ 4e-4，相对距离在每次 drift 回写时带 ε|x|/r ~ 1e-10 … 1e-9 的相对舍入，与容差 1e-10 同量级；缩小 ds 不降低这个噪声，控制器在近心点把 ds 连降 6–8 个量级，dt = ds/gt 落到时间地板 4ε·max(|t|, |t_end|) 之下 → abort。判据：κ_root 强制为 1（`--slowdown-timescale-max 1e-6`）时 seed 3 / 5 仍在第一块 abort；无扰动体的孤立复现在根 slowdown 开 / 关两种设置下 abort 时刻相同；30 位 MPFR 构建同 IC 零次控制器干预；CM 框架的 AR driver 同 IC 不 abort（那里地板只有 2ε）；seed 5 的 abort 组所有节点 κ = 1、pert_out = 0，误差停在 1.0–2.2 × 容差、不随 ds 下降。另一种机制才是 slowdown 的：`--slowdown-ref` 极小 + `--slowdown-timescale-max` 极大时（论文 cap 约定），无邻居的组 κ_root = timescale/period 取到 ~1e13（2026-11-18 条、BUG note 的签名：gt_drift_inv ~ −1e-11、time = 0）；按设计 BLogH 的 ds 估计对根节点用真实周期、κ_root 不拉长 ds（`calcEffectivePeriod` 对叶子用各自的内层 κ，根节点的 κ_root·P_out 只作为最快层级的候选、κ_root ≥ 1 时永不是最小；扰动只经 `calcPertScale` 调制）——T5 里 κ_root = 20.8 与 κ_root = 1 的 ds 相同、slowdown frame 里都是每个内轨 17.6 步；不同的是重启后首步的误差（570 对 3.6 × 容差），这是尚未归因的重启效应而不是欠分辨（2026-12-20 更正，见下一条）。κ_root ~ 1e13 的论文 cap regime 本次没有重测。
 
 **Prevention rule**: ① 见到该 abort 先读 abort 行与末段 `Large_energy_error` 再动 slowdown：κ 全为 1 且 `err/max` 钉在 1–3、ds 已降 6 个量级以上 = 舍入地板；κ ~ 1e13、gt ~ 1e-11 或为负 = κ 上限机制；② 容差 1e-10 配组框架双精度坐标在 |x|/r_p ≳ 5e5 的近心点不可达，控制器需要舍入地板 floor = C·ε·max_ij (U_ij/E_scale)(|x_i|+|x_j|)/r_ij，用 max(|ΔE_sd|/E − floor, 0) 对容差（2026-12-18 已实现：`calcEnergyRoundoffFloor`，机制与验证见 `docs/ar-controller-roundoff-floor_notes.md`，回归在单元测试 S12；实现时实测到两条设计约束：恢复 / 放大 ds 的比值必须留在原始误差上——用扣减后的误差会让控制器把有效容差放宽到地板（S6_s1 t = 0.05：|dE/E0| 2.3e-5 对 9.8e-7）；粒子坐标必须下标访问，PeTar 的 `pos` 是 `F64vec`）；③ 诊断顺序 = 先做秒级最小复现（三体 + 一条近抛物线双星），再做 MPFR / CM 框架对照，星团级重跑放最后；④ `-e 1e-8` 的“恢复”run 不是出路：星团里 1e-3 量级的离散能量跃迁（seed 2 t ≈ 1.24：2.5e-3；seed 7 t ∈ (5, 9)：1.6e-2）在默认容差下同样出现，来自 Hermite 侧的时间步系数而不是 AR 容差——seed 2 把 `--eta-4th` 从 0.1 收到 0.01 后 t ≈ 1.24 的跃迁消失（−8.8e-5 → +6e-6 一带），但别处又出现 ~5e-4 的跃迁（`--eta-2nd` 1e-4 时更差）；默认 η 下总能量误差对判据比较没有分辨力；⑤ abort 修好之后先看它掩着的东西：修复后的 seed 1 / 4 立刻显出 1.3e-4 … 1.8e-4 的能量跃迁（t = 2.0 … 4.5，组内粒子能量 `dE_SD`）。区分“跃迁是不是地板造成的”的办法是插桩构建逐个打印 floor-limited 步、按输出区间（stderr 的 `CM:` 标记）对齐统计：seed 1 的 706 个 floor-limited 步集中在 t = 1.16–1.19 和 1.91–1.94，跃迁区间内为 0，且 700 步的那段能量是平的——跃迁属于控制器重启后大误差被接受的那一类（区间内每 0.03 时间单位 2e4–6e4 次干预、误差达 7e4 × 容差），归计划条目 1a。⑥ 控制器“一次缩减后即接受”的规则（`check_flag=false` 路径）实测：seed 1 前 2.4 时间单位里 6.2e5 个重做步带着超容差的误差被直接保留（中位 2.1×、90% 7×、99% 21×、最大 377×；floor/tol ≤ 0.28，与地板无关）——有效逐步控制其实是名义容差的 2–20 倍，评估任何控制器改动都先拿这个口径当基线（见 `docs/ar-controller-roundoff-floor_notes.md` §6）。
----
+
+### 2026-12-20: 【κ_root 与内层 κ 的机制不同——BLogH 的 ds 对根节点用真实周期，分辨率要在 slowdown frame 里数】
+
+**Mistake**: 把 T5 里“κ_root = 20.8 时每个物理内轨 0.83 步、重启后首步误差 570 × 容差（κ_root = 1 时 17.6 步、3.6 ×）”读成“κ_root 不进 ds 估计器 → 首步欠分辨 κ_root 倍”，并一度提议把 κ_root 加进估计器——这正是 2026-09-14 条（LogH sum gauge 误乘 κ，85bb681）已经更正过的那类设计错误。
+
+**Root cause**: (1) 在物理时间里数步数：0.83 步/物理内轨就是 17.6 步/slowdown-frame 内轨（后者被 κ_root 拉长），分辨率按设计是名义值；(2) 没有对着 `information.h` 核对估计器就下结论：`calcEffectivePeriod` 对叶子和内节点各用**自己那一层**的 κ（叶子的 P·κ 是 BLogH 论文基线），根节点的 κ_root·P_out 只作为“最快层级”的候选进入 `P_eff_min`（κ_root ≥ 1 时永不是最小），扰动只经 `calcPertScale` 调制 ds——根 slowdown 由 Hermite 扰动决定，它只拉长物理时间步，不改变 ds，代码与设计一致；(3) 首步误差变大发生在 ds 相同、slowdown-frame 步相同的前提下，所以它不是分辨率问题，而是重启（再入）时与 κ_root ≠ 1 有关的某个环节，尚未归因。
+
+**Prevention rule**: ① 凡是把什么归因到 κ 对 ds 的影响，先读 `calcEffectivePeriod` / `calcBLogHDsIter` / `multiplyDsByNodePotentials` / `calcPertScale`，写明哪个 κ（叶 / 内节点 / 根）从哪里进入；ds 必须用真实周期，不能让 κ_root 拉长步长；② 分辨率在 slowdown frame 里数（步 / (κ·P)），不在物理时间里数；③ κ_root > 1 时首步误差更大，在测清楚之前只能叫“重启效应”，不能叫欠分辨，更不能据此改估计器。
 
 ## Documentation & Units
 
