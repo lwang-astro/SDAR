@@ -164,12 +164,11 @@ Type: **S–B** = one bound component that is a plain binary + a single;
 **B–B** = two plain binaries; **higher** = any multi-level component.
 Descriptors are O(1) reads of the binary-tree nodes (`m1, m2, semi, ecc,
 getMemberN, isMemberTree`): each side of a candidate contributes its own (root)
-orbit. The break side additionally walks the tree bottom-up and checks every
-internal node the same way (`tidalGateNode`, 2026-12-22: the per-node
-evaluation replaced the former whole-subtree summaries — the tightest-apocenter
-walks and the `groupSwitchAccum*` functions were deleted); a failing level
-breaks the group one tree level per adjust (the surviving branch stays a
-group, the per-level cascade).
+orbit. The break side judges the group's root pair only (2026-12-24: the
+per-node evaluation of 2026-12-22 — a bottom-up walk over every internal
+node, `tidalGateNode` — was REMOVED, see the root-only-break record in
+§3.5), so a failing root breaks the group one tree level per adjust (the
+surviving branch stays a group).
 
 ### 3.2 Threshold model
 
@@ -248,12 +247,15 @@ group until the far edge), i.e. it is itself time-asymmetric.
 - `HermiteIntegrator`: each side of a candidate is a binary-tree node
   directly (`groupedCriterion` takes the two side-orbit pointers, each
   side's total mass, and the pair orbit; a single particle side passes a
-  null pointer -- it has no orbit of its own; the tidal gate is evaluated
-  INSIDE groupedCriterion from these, one entry point); `tidalGateNode`
-  evaluates one tree node with O(1) reads of that node (`isMemberTree`,
-  `getMemberAsTree`, `m1`, `m2`, `semi`, `ecc`) and is used by the
-  break-side subtree walk `subtreeHoldsOnItsOwn` (recursion below the root;
-  the root's own gate is part of groupedCriterion). The `GroupSwitchSide`
+  null pointer -- it has no orbit of its own; the tidal gate is an INLINE
+  block inside groupedCriterion, one entry point -- the `tidalGate` helper,
+  the `GroupSwitchGate` tri-state enum and the `groupSwitchPartnerState`
+  adapter were removed 2026-12-24 as single-caller indirections, together
+  with the dead private helpers `calcDrDv` and
+  `reduceGroupCMStepByHalfAndSortDtIndex`); the break side calls
+  it with the group's root pair and its two member subtrees — the former
+  per-node machinery (`tidalGateNode`, `subtreeHoldsOnItsOwn`) was removed
+  2026-12-24 (§3.5, root-only break). The `GroupSwitchSide`
   struct and its fill helpers
   (`groupSwitchFillSide`, `groupSwitchFillSidesRoot`) were removed 2026-12-22:
   every field they collected is a direct node read (the side mass falls back
@@ -391,6 +393,25 @@ were removed with it, 150 checks -> 118):
   differs). (An earlier version of this record quoted seed 5's first output
   row — the run was still in progress; summaries must be built from
   completed runs only, lessons-learned 2026-12-23.)
+
+**Root-only break** (2026-12-24, the author's decision after the
+unification): the break-side per-node walk (`subtreeHoldsOnItsOwn`, the
+2026-12-22 "evaluated per tree node" design) was removed — `checkBreak`
+evaluates the criterion at the group's root pair only; `breakGroups` cuts
+at the root as before. Rationale: the binary tree is re-sorted by binding
+(m_i m_j/r^3, most-bound innermost) at every adjust, so the least-bound
+pair IS the root — a separating pair or a light member migrates outward
+until the root criterion or the distance rule dissolves the group. The
+walk's behavioral footprint on the boundary-scan population is nil
+(removal bitwise identical on all 7 seeds; the only failing checks were
+S9's constructed light-perturber cascade, re-derived to "the group
+stays"). Retained limitation: a weak-tide inner member below a less-bound
+outer member (S9's configuration) stays over-grouped — a representation
+cost, not a correctness issue — until its binding demotes it to the root.
+Item 11 (cut at the failing node) is mooted with it: no per-node
+evaluation, no deep-dissolution question. Validation: unit tests 124/124
+(double and MPFR), PeTar compiles, the repo build bitwise identical to the
+scratch measurement.
 
 **Seed 5 diagnosed** (2026-12-23; debug build for the decisions, instrumented
 scratch builds of the first interval for the cost chain, one intervention run
@@ -1176,24 +1197,9 @@ Remaining:
     outer-orbit step named in item 1, is the measured cost term of the split
     representation. PeTar shares this Hermite layer, so (a) is a candidate
     performance fix for production runs as well (not measured there).
-11. **Cut at the failing node instead of the root** (design option, 2026-12-24,
-    not implemented): `breakGroups` always splits at the root pair (the
-    upper-most pair), so a deep internal-node veto dissolves the group one
-    tree level per adjust -- the failing pair stays over-grouped for one
-    adjust per level of depth (S9: d leaves, then c; two adjusts). Cutting
-    at the failing node would separate the vetoed pair immediately, but the
-    parent chain collapses to its sibling branch: in S9 the first adjust
-    would also eject d (everything above the failing node is a single
-    there), and the pieces must re-form through checkNewGroup -- the pair
-    criterion vets the (binary, c/d) re-merges there (tides 1.9e-7 / 1.0e-7
-    below the boundary), but a group whose root tide held would re-merge:
-    fewer, larger transitions against the current many, small ones (each
-    transition resets the step sequence and injects O(1e-3) E_bin, §4).
-    Implementation: checkBreak records the failing node and passes it to
-    breakGroups (getTwoBranch... evaluated at that node); the branch rebuild
-    is unchanged. Validation: the S9 expectations change (one adjust instead
-    of two), the cluster transition counts, and the transition-injection
-    statistics of §4.
+11. (mooted 2026-12-24: the per-node break check was removed, §3.5
+    "Root-only break" — no per-node evaluation, no deep-dissolution or
+    cut-point question.)
 
 ## 11. References
 

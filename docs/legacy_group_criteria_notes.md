@@ -99,7 +99,7 @@ the open questions are in the
 
 Within its scope the gate is the condition for candidates with a bound
 component, evaluated inside `groupedCriterion`
-(`HermiteIntegrator::tidalGate`) on both sides, so form/break remain exact
+(an inline gate block inside it) on both sides, so form/break remain exact
 inverses of one state function (the two rules divide the jurisdiction instead
 of stacking, 2026-12-21):
 
@@ -107,7 +107,8 @@ of stacking, 2026-12-21):
    described by their own (root) orbit, read directly from the binary-tree
    nodes (a single star has none; a group contributes its outermost internal
    orbit — a plain binary group the binary itself, a deeper subtree its root
-   orbit; the deeper levels are judged by their own nodes). The gate is
+   orbit; the deeper levels are not parsed: the break side judges the root
+   pair only since 2026-12-24). The gate is
    evaluated when at least one
    side is bound and the outer orbit is bound (`a > 0`) with a positive
    pericenter — hierarchical or penetrating (orbit-crossing) candidates
@@ -186,14 +187,15 @@ of stacking, 2026-12-21):
 3. **Consequences of the criterion.** (i) A candidate below the gate
    boundary is not formed, and an existing group whose root orbit is below
    the boundary is dissolved at the next adjust: outside the gate's scope
-   the break side applies the strength test at all member counts; the gate
-   is additionally checked at every internal node of the tree, recursively
-   below the root (`subtreeHoldsOnItsOwn` via `tidalGateNode`) — a failing
-   level breaks the group one tree level per adjust (the surviving branch
-   stays a group, the per-level cascade).
+   the break side applies the strength test at the group's root pair only
+   (the per-node walk of 2026-12-22, checked recursively below the root,
+   was removed 2026-12-24: the binding-sorted tree migrates weakening
+   members outward to the root, and the walk's footprint on the validation
+   population was nil, bitwise); a failing root breaks the group one tree
+   level per adjust (the surviving branch stays a group).
    (ii) A formation candidate is evaluated on one-time states
-   (`groupSwitchPartnerState`: predicted state of a partner that stepped in
-   the block) instead of the stored states.
+   (predicted state of a partner that stepped in the block, selected inline
+   in `groupSwitchFormCriterion`) instead of the stored states.
    (iii) No diagnostic or test options: the decision trace (`GS:` lines),
    the transition audit (`GSA:` lines) and the force merge/split override
    (`--group-switch-r2`) of the first version were removed on 2026-12-21 —

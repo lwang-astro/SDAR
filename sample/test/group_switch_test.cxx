@@ -13,8 +13,9 @@
       - the tidal gate alone decides hierarchical candidates; the root rule (R_env against the
         single-binary boundary) governs pair formation and plain binaries (out of the gate's
         scope), one rule for bound and unbound pairs;
-      - the gate is evaluated per tree node: the root tide uses each side's own (root) orbit, and
-        inner levels are checked against their own perturbers on the break side;
+      - the gate is evaluated at the candidate's root pair (each side's own root orbit; the
+        break side judges the group's root pair only, 2026-12-24 -- the binding-sorted tree
+        migrates weakening members outward to the root);
       - the boundary and its step-scale factor;
       - (S12) the round-off floor of the AR step controller: a near-parabolic triple that makes the unmodified
         controller abort with "adaptive ds below time resolution" completes, the pericentre amplification
@@ -554,7 +555,7 @@ int main() {
         }
     }
 
-    // ---------- S9: per-level evaluation -- the root tide uses the subtree's own orbit; inner levels are checked on their own ----------
+    // ---------- S9: the root tide uses the subtree's own orbit; the break judges the root pair only ----------
     {
         std::vector<Particle> p;
         COMM::Binary bin;
@@ -576,10 +577,11 @@ int main() {
         // an inner level that fails on its own: a light companion (0.02) at 0.095 around the inner binary
         // gives R = (0.02/1.0)(1.9e-3/0.09025)^3 = 1.9e-7, below the single-binary boundary, while the
         // root tide (0.005/1.02)(0.09975/0.070)^3 = 0.014 is far above the higher-order boundary -- the
-        // root alone would keep the group. The per-node check fires on the middle level; the break peels
-        // one tree level per adjust (the surviving branch stays a group): first d leaves, then c, and
-        // the binary survives. Nothing re-merges (the tides of c and d on the binary are 1.9e-7 and
-        // 1.0e-7, both below the boundary)
+        // root alone keeps the group. The per-node break walk was removed 2026-12-24 (footprint nil on
+        // the validation population, bitwise): the group stays merged -- the weak inner members are
+        // over-grouped (a representation cost, not a correctness issue) until their binding weakens
+        // enough that the binding-sorted tree demotes them to the root pair and the root criterion
+        // or the distance rule dissolves the group
         std::vector<Particle> q;
         Particle b1, b2;
         COMM::Binary::orbitToParticle(b1, b2, bin, COMM::PI, 1.0);
@@ -591,9 +593,9 @@ int main() {
             H4System sys;
             sys.init(q, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 32, 1);
             sys.adjust(true);
-            CHECK(same(sys.sizes(), std::vector<int>{3}), "S9 inner level below its own boundary: the group peels one level per adjust (d leaves although the root tide holds)");
+            CHECK(same(sys.sizes(), std::vector<int>{4}), "S9 inner level below its own boundary: with the root-only break the group stays (the root tide holds; no per-node check)");
             sys.adjust(false);
-            CHECK(same(sys.sizes(), std::vector<int>{2}), "S9 second adjust: the middle level peels (c leaves), the binary survives");
+            CHECK(same(sys.sizes(), std::vector<int>{4}), "S9 second adjust: still merged (the light members are over-grouped until the tree demotes them to the root)");
         }
     }
 
