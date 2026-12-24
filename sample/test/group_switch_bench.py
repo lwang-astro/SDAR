@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
 """Group-switch test bench of the standalone Hermite driver (plan: docs/h4-group-switch-tidal-criterion-plan.md,
 section 6).  Units G = 1.  One tool, five subcommands (the former group_switch_ic.py,
-group_switch_cluster_ic.py, group_switch_bench.sh and group_switch_analyze.py, merged 2026-12-22):
+group_switch_cluster_ic.py, group_switch_bench.sh and group_switch_analyze.py, merged 2026-12-22).
+The membership criterion is unified since 2026-12-23 (no --group-switch option any more):
+the legacy arm (the m0 and 'legacy' reps) must run a pre-unification binary built from
+the git history (e.g. 4371574) -- pass it as --legacy-binary or HERMITE_BTLOGH_LEGACY.
 
   gen <suite> <outdir>            write <outdir>/<case>/{input.dat,case.json} for every case of the suite
                                   (ts2 | ts3 | ts3r | ts4 | ts5 | ts6 | all; the isolated tests)
@@ -15,9 +18,10 @@ Input format of sample/Hermite/hermite.cxx: N, N lines "mass x y z vx vy vz radi
 "n_group offsets[n_group+1] members" listing the binaries that are tight for r_group (R0); the outer
 members are singles, so the criterion has to assemble the hierarchies itself.
 
-Convention of the isolated tests: r_group = 1.25 x outer apocenter, so the legacy rule keeps the whole
-system as one group (representation "merge"); mode 1 with a boundary above every tidal strength keeps it
-apart ("split") and the paper boundary decides ("auto"), all at the same r_group (matched control).
+Convention of the isolated tests: r_group = 1.25 x outer apocenter, so the distance
+rule keeps the whole system as one group (representation "legacy", the pre-unification
+binary); a boundary above every tidal strength keeps gated candidates apart ("split")
+and the criterion decides ("auto"), all at the same r_group (matched control).
 
 Slowdown in the isolated tests: --slowdown-ref 1e-60 switches the perturbation-based slowdown off, but
 the ROOT of an unperturbed multi-member group still gets the factor timescale_max/P_out
@@ -197,7 +201,7 @@ def case_dir(outdir, case):
     return d
 
 
-def finish(outdir, case, suite, kind, r_min, sys_, groups, r_group, t_end, p_min, reps=("merge", "split", "auto"),
+def finish(outdir, case, suite, kind, r_min, sys_, groups, r_group, t_end, p_min, reps=("legacy", "split", "auto"),
            ns_list=(32, 64, 128), extra=(), r_nb=100.0, note="", e_o=0.0, **more):
     d = case_dir(outdir, case)
     sys_.write(os.path.join(d, "input.dat"), groups)
@@ -276,7 +280,7 @@ def suite_ts3r(outdir):
             s, g = bb_system(q, ecca1=rng.uniform(0.0, TWO_PI), ecca2=rng.uniform(0.0, TWO_PI),
                              inc2=math.acos(1.0 - 2.0 * rng.random()))
             finish(outdir, "ts3r_%d_R%.1e" % (rep, r), "ts3r", "BB", (R_APO_BASE / q) ** 3, s, g, 1.25 * q,
-                   10.0 * period(q, 2.0), p_in, reps=("merge", "split", "auto"), ns_list=(64,), q=q,
+                   10.0 * period(q, 2.0), p_in, reps=("legacy", "split", "auto"), ns_list=(64,), q=q,
                    p_out=period(q, 2.0), note="binary-binary grid, replicate %d at N_s = 64" % rep)
 
 
@@ -483,15 +487,17 @@ SUITES = {"ts2": suite_ts2, "ts3": suite_ts3, "ts3r": suite_ts3r, "ts4": suite_t
 # ----------------------------------------------------------------------------------------------
 # run commands
 # ----------------------------------------------------------------------------------------------
-# forced split: mode 1 with a boundary above every tidal strength vetoes every gated merge (bitwise the
-# former --group-switch-r2 2 override; the boundary 1e-30 is the former forced merge)
+# forced representations (matched controls, seed 1): the boundary is shared by the gate and the
+# root rule with opposite comparisons (gate merges above it, root rule below it), so a boundary
+# above every tidal strength vetoes every GATED merge but lets the root rule accept every
+# out-of-scope pair, and vice versa -- the controls force the gate branch only, they are no
+# longer complete merge-everything / split-everything representations (unified 2026-12-23)
 FORCE_SPLIT = "--group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30"
 REP_FLAGS = {
-    "merge": "--g-func 1",
-    "split": "--g-func 1 --group-switch 1 " + FORCE_SPLIT,
-    "auto": "--g-func 1 --group-switch 1",
-    "legacy": "--g-func 1",
-    "mode1": "--g-func 1 --group-switch 1",
+    "split": "--g-func 1 " + FORCE_SPLIT,
+    "auto": "--g-func 1",
+    "legacy": "--g-func 1",     # the legacy slowdown rule: pre-unification binary (see --legacy-binary)
+    "mode1": "--g-func 1",
     "merge_eas": "--g-func 1 --ecc-auto-step 8",
 }
 # options appended after the case extras (they override the extras where the names repeat)
@@ -501,10 +507,13 @@ REP_EXTRA = {}   # per-representation overrides appended after the case extras
 EAS_CASES = ("ts4f_kl_quad", "ts4g_slowdown")
 
 
-def jobs(outdir, binary, extra_global=()):
+def jobs(outdir, binary, extra_global=(), legacy_binary=None):
     """return (name, command) pairs, one per run; the caller prints them or consumes them (run)
     A later option overrides an earlier one of the same name (getopt processes in order), so the case extras
-    (slowdown reference, cap, output interval) replace the defaults of the base command."""
+    (slowdown reference, cap, output interval) replace the defaults of the base command.
+    The 'legacy' representation runs the pre-unification binary (legacy_binary; default: the same binary,
+    which is wrong for it -- see the module docstring)."""
+    if legacy_binary is None: legacy_binary = binary
     rows = []
     for case in sorted(os.listdir(outdir)):
         info_path = os.path.join(outdir, case, "case.json")
@@ -527,7 +536,7 @@ def jobs(outdir, binary, extra_global=()):
                     extra += ["--reverse-at %.17g" % (0.5 * info["t_end"])]
                 base = rep[4:] if rep.startswith("pal_") else rep
                 flags = REP_FLAGS[base]
-                cmd = [binary, "-t %.17g" % info["t_end"], "--r-group %.17g" % info["r_group"],
+                cmd = [legacy_binary if base == "legacy" else binary, "-t %.17g" % info["t_end"], "--r-group %.17g" % info["r_group"],
                        "--r-neighbor-over-group %g" % info["r_neighbor_over_group"],
                        "--dt-max-power %d" % info["dt_max_power"], "-o %d" % info["out_power"],
                        "--ds-scale %.10g" % (32.0 / ns), "--slowdown-ref 1e-60", "-e 1e-4", "-G 1", "--print-width 28"]
@@ -1480,8 +1489,10 @@ def gen_suites(suites, outdir):
     print("total %d cases" % n)
 
 
-def ts7_job_rows(wd, binary):
-    """job rows of the cluster suite, one (seed, representation) each; the TS7_* environment knobs"""
+def ts7_job_rows(wd, binary, legacy_binary=None):
+    """cluster job rows (seed x representation); m0 = the legacy slowdown rule, run with the
+    pre-unification binary (legacy_binary; default: the same binary, which is wrong for it)"""
+    legacy = binary if legacy_binary is None else legacy_binary
     ic_dir = os.path.join(wd, "ic")
     seeds = [int(s) for s in os.environ.get("TS7_SEEDS", "1 2 3 4 5").split()]
     recover = [int(s) for s in os.environ.get("TS7_RECOVER", "").split()]
@@ -1499,35 +1510,47 @@ def ts7_job_rows(wd, binary):
     rows = []
     if not only_recover:
         for s in seeds:
-            rows.append("c500_s%d__m0__plain\t%s\t%s --g-func 1\tinput.dat" % (s, os.path.join(ic_dir, "c500_s%d.dat" % s), binary + " " + common))
-            rows.append("c500_s%d__m1__plain\t%s\t%s --g-func 1 --group-switch 1\tinput.dat" % (s, os.path.join(ic_dir, "c500_s%d.dat" % s), binary + " " + common))
+            rows.append("c500_s%d__m0__plain\t%s\t%s --g-func 1\tinput.dat" % (s, os.path.join(ic_dir, "c500_s%d.dat" % s), legacy + " " + common))
+            rows.append("c500_s%d__m1__plain\t%s\t%s --g-func 1\tinput.dat" % (s, os.path.join(ic_dir, "c500_s%d.dat" % s), binary + " " + common))
     # TS7_RECOVER: repeat seeds as a matched pair with the looser AR energy limit, for a seed whose default run crashed
     tag = "e" + (recover_e[len("1e-"):] if recover_e.startswith("1e-") else recover_e)
     for s in recover:
-        rows.append("c500_s%d__m0__%s\t%s\t%s -e %s --g-func 1\tinput.dat" % (s, tag, os.path.join(ic_dir, "c500_s%d.dat" % s), binary + " " + common, recover_e))
-        rows.append("c500_s%d__m1__%s\t%s\t%s -e %s --g-func 1 --group-switch 1\tinput.dat" % (s, tag, os.path.join(ic_dir, "c500_s%d.dat" % s), binary + " " + common, recover_e))
-    # matched controls on seed 1: every gated candidate merged / split (mode 1 with a boundary below / above every
-    # tidal strength; bitwise the former --group-switch-r2 1 / 2 overrides)
+        rows.append("c500_s%d__m0__%s\t%s\t%s -e %s --g-func 1\tinput.dat" % (s, tag, os.path.join(ic_dir, "c500_s%d.dat" % s), legacy + " " + common, recover_e))
+        rows.append("c500_s%d__m1__%s\t%s\t%s -e %s --g-func 1\tinput.dat" % (s, tag, os.path.join(ic_dir, "c500_s%d.dat" % s), binary + " " + common, recover_e))
+    # matched controls on seed 1: a boundary below / above every tidal strength forces the
+    # gate branch to merge / split every gated candidate (see the FORCE_SPLIT note above: the
+    # controls force the gate branch only)
     if not only_recover and 1 in seeds:
-        rows.append("c500_s1__force_merge__plain\t%s\t%s --g-func 1 --group-switch 1 --group-switch-rc-sb 1e-30 --group-switch-rc-bb 1e-30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
-        rows.append("c500_s1__force_split__plain\t%s\t%s --g-func 1 --group-switch 1 --group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
+        rows.append("c500_s1__force_merge__plain\t%s\t%s --g-func 1 --group-switch-rc-sb 1e-30 --group-switch-rc-bb 1e-30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
+        rows.append("c500_s1__force_split__plain\t%s\t%s --g-func 1 --group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
     return rows
 
+
+def resolve_legacy_binary(a):
+    """the pre-unification binary for the legacy arm (m0 / 'legacy' reps); --legacy-binary or
+    HERMITE_BTLOGH_LEGACY, falling back to the main binary with a warning"""
+    lb = getattr(a, "legacy_binary", None) or os.environ.get("HERMITE_BTLOGH_LEGACY") or None
+    if lb is None:
+        lb = a.binary
+        print("warning: no --legacy-binary: the legacy arm (m0/'legacy' reps) will run the unified "
+              "criterion too; build the pre-unification binary (e.g. git 4371574) and pass it", file=sys.stderr)
+    return lb
 
 def cmd_run(a):
     suite, wd, binary = a.suite, a.workdir, a.binary
     if not (os.path.isfile(binary) and os.access(binary, os.X_OK)):
         sys.exit("binary not executable: %s (set HERMITE_BTLOGH or --binary)" % binary)
+    legacy_binary = resolve_legacy_binary(a)
     timeout = a.timeout if a.timeout is not None else (43200 if suite == "ts7" else 21600)
     os.makedirs(os.path.join(wd, "runs"), exist_ok=True)
     ic_dir = os.path.join(wd, "ic")
     os.makedirs(ic_dir, exist_ok=True)
     if suite == "ts7":
-        rows = ts7_job_rows(wd, binary)
+        rows = ts7_job_rows(wd, binary, legacy_binary)
     else:
         gen_suites(list(SUITES) if suite == "isolated" else [suite], ic_dir)
         rows = []
-        for name, cmd in jobs(ic_dir, binary):
+        for name, cmd in jobs(ic_dir, binary, legacy_binary=legacy_binary):
             i = name.index("__")
             rows.append("%s\t%s/%s/input.dat\t%s\tinput.dat" % (name, ic_dir, name[:i], cmd))
         if a.filter:
@@ -1561,6 +1584,9 @@ def cmd_run(a):
     md5 = hashlib.md5(open(binary, "rb").read()).hexdigest()
     with open(os.path.join(wd, "launch.log"), "a") as f:
         f.write("# %s launch: %d runs, %d parallel, %s md5 %s\n" % (time.strftime("%F %T"), n, a.nproc, binary, md5))
+        if legacy_binary != binary:
+            f.write("# %s legacy arm binary %s md5 %s\n" % (time.strftime("%F %T"), legacy_binary,
+                                                              hashlib.md5(open(legacy_binary, "rb").read()).hexdigest()))
     out = open(os.path.join(wd, "jobs.out"), "w")
     p = subprocess.Popen(["nohup", "bash", jobs_sh], stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
     print("launched detached (pid %d). progress: ls %s/runs/*/done | wc -l ; summary: python3 %s summarize %s" % (
@@ -1572,7 +1598,7 @@ def cmd_gen(a):
 
 
 def cmd_jobs(a):
-    for name, cmd in jobs(a.outdir, a.binary, extra_global=a.extra.split()):
+    for name, cmd in jobs(a.outdir, a.binary, extra_global=a.extra.split(), legacy_binary=resolve_legacy_binary(a)):
         print("%s\t%s" % (name, cmd))
 
 
@@ -1829,12 +1855,16 @@ def main():
     j = sub.add_parser("jobs", help="print one shell command per run")
     j.add_argument("outdir")
     j.add_argument("--binary", default=os.environ.get("HERMITE_BTLOGH") or os.path.expanduser("~/bin/hermite.btlogh"))
+    j.add_argument("--legacy-binary", default=os.environ.get("HERMITE_BTLOGH_LEGACY") or "",
+                   help="binary that still provides the legacy slowdown rule (pre-unification, e.g. git 4371574); default: the main binary (wrong for the legacy arm)")
     j.add_argument("--extra", default="", help="extra flags appended to every command")
     r = sub.add_parser("run", help="generate and launch a bench suite (detached, resumable)")
     r.add_argument("suite", choices=["ts2", "ts3", "ts3r", "ts4", "ts5", "ts6", "isolated", "ts7"])
     r.add_argument("workdir", nargs="?", default=None, help="default /tmp/gs_bench_<suite>")
     r.add_argument("--nproc", type=int, default=8)
     r.add_argument("--binary", default=os.environ.get("HERMITE_BTLOGH") or os.path.expanduser("~/bin/hermite.btlogh"))
+    r.add_argument("--legacy-binary", default=os.environ.get("HERMITE_BTLOGH_LEGACY") or "",
+                   help="binary that still provides the legacy slowdown rule (pre-unification, e.g. git 4371574); default: the main binary (wrong for the legacy arm)")
     r.add_argument("--plan-only", action="store_true", help="write the initial conditions and the job list, launch nothing")
     r.add_argument("--timeout", type=int, default=None, help="default 21600 s, ts7 43200 s; a run exceeding it keeps exit 124")
     r.add_argument("--filter", default="", help="only the isolated cases whose name starts with this extended regular expression (pilot runs)")

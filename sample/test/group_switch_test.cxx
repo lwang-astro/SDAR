@@ -1,15 +1,18 @@
 //! driver-level tests of the tidal-strength group switching
 /*! Builds the standalone Hermite integrator with the types of sample/Hermite/hermite.cxx,
-    places hierarchical systems and checks the membership decision of adjustGroups:
+    places hierarchical systems and checks the membership decision of adjustGroups
+    (criterion unified 2026-12-23: the legacy distance + slowdown rule and the mode switch
+    are retired; the legacy decisions are reproduced from the git history, e.g. 4371574):
       - tidal gate: a candidate merges above the boundary R_c and splits below it (single-binary
         triple and binary-binary quadruple, N_s dependence);
       - formation and break are complementary: the same membership from either start;
       - the distance rule is unchanged; penetrating (orbit-crossing) candidates are gated as
-        well; LogH groups keep the legacy rule;
+        well; LogH groups keep the root rule (the gate is out of scope there);
       - the decision is even under velocity reversal;
       - a partner that did not step in the current block is represented by its predicted state;
-      - the tidal gate alone decides hierarchical candidates; the slowdown (kappa) rule keeps
-        governing pair formation and plain binaries (out of the gate's scope);
+      - the tidal gate alone decides hierarchical candidates; the root rule (R_env against the
+        single-binary boundary) governs pair formation and plain binaries (out of the gate's
+        scope), one rule for bound and unbound pairs;
       - the gate is evaluated per tree node: the root tide uses each side's own (root) orbit, and
         inner levels are checked against their own perturbers on the break side;
       - the boundary and its step-scale factor;
@@ -64,11 +67,10 @@ struct H4System {
     }
 
     //! build the system: particles, group radius, initial groups (flat member list with offsets)
-    /*! mode 0: legacy rule; mode 1: tidal gate on. ns: substeps per orbit.
-        slowdown_timescale_max: cap of the slowdown timescale; it must be set before the groups are built (they take their slowdown state here). */
+    /*! ns: substeps per orbit. slowdown_timescale_max: cap of the slowdown timescale; it must be set before the groups are built (they take their slowdown state here). */
     void init(const std::vector<Particle>& ptcl, const Float r_group,
               const std::vector<int>& members, const std::vector<int>& offsets,
-              const int mode, const Float ns, const int g_func,
+              const Float ns, const int g_func,
               const Float slowdown_timescale_max=1.0e10) {
         const int n = ptcl.size();
         manager.step.eta_4th = 0.1;
@@ -88,9 +90,8 @@ struct H4System {
         ar_manager.ds_scale = 32.0/ns;
 #ifdef AR_G_FUNC
         ar_manager.g_func = g_func;
-        manager.group_switch_mode = mode;
 #else
-        (void)mode; (void)g_func;
+        (void)g_func;
 #endif
         h4.particles.setMode(COMM::ListMode::local);
         h4.particles.reserveMem(n);
@@ -214,23 +215,23 @@ static bool same(const std::vector<int>& a, const std::vector<int>& b) { return 
 
 //! membership after one adjustment of the triple (0.5, 0.5; a_in, e_in) + 1.0 on a circular orbit a_out
 static std::vector<int> runTriple(const std::vector<Particle>& p, const Float r_group, const bool one_group,
-                                  const int mode, const Float ns, const int g_func=1) {
+                                  const Float ns, const int g_func=1) {
     H4System sys;
     std::vector<int> members, offsets;
     if (one_group) { members = {0,1,2}; offsets = {0,3}; }
     else { members = {0,1}; offsets = {0,2}; }
-    sys.init(p, r_group, members, offsets, mode, ns, g_func);
+    sys.init(p, r_group, members, offsets, ns, g_func);
     sys.adjust(true);
     return sys.sizes();
 }
 
 static std::vector<int> runQuad(const std::vector<Particle>& p, const Float r_group, const bool one_group,
-                                const int mode, const Float ns, const int g_func=1) {
+                                const Float ns, const int g_func=1) {
     H4System sys;
     std::vector<int> members, offsets;
     if (one_group) { members = {0,1,2,3}; offsets = {0,4}; }
     else { members = {0,1,2,3}; offsets = {0,2,4}; }
-    sys.init(p, r_group, members, offsets, mode, ns, g_func);
+    sys.init(p, r_group, members, offsets, ns, g_func);
     sys.adjust(true);
     return sys.sizes();
 }
@@ -253,9 +254,9 @@ static void addOrbit(std::vector<Particle>& inner, const Float m_outer, const Fl
 //! membership after one start adjustment of a system given as initial groups (flat member list with offsets)
 static std::vector<int> runGroups(const std::vector<Particle>& p, const Float r_group,
                                   const std::vector<int>& members, const std::vector<int>& offsets,
-                                  const int mode, const Float ns) {
+                                  const Float ns) {
     H4System sys;
-    sys.init(p, r_group, members, offsets, mode, ns, 1);
+    sys.init(p, r_group, members, offsets, ns, 1);
     sys.adjust(true);
     return sys.sizes();
 }
@@ -271,42 +272,39 @@ int main() {
     std::cout<<"group_switch_test: AR_G_FUNC build\n";
 #endif
 #else
-    std::cout<<"group_switch_test: plain build (no AR_G_FUNC): the tidal gate is inert, the mode-1 checks below are not meaningful\n";
+    std::cout<<"group_switch_test: plain build (no AR_G_FUNC): the tidal gate is inert (the root rule still applies), the gate checks below are not meaningful\n";
 #endif
     const Float a_in = 1.0e-3;
     const Float e_in = 0.9;             // r_apo,in = 1.9e-3
 
-    // ---------- S1: single-binary triple fully inside r_crit (legacy groups it regardless of perturbation) ----------
+    // ---------- S1: single-binary triple fully inside r_crit ----------
     {
         // R = (r_apo/a_out)^3: a_out = 0.04 -> 1.07e-4 (above R_c = 3e-7); a_out = 0.30 -> 2.5e-7 (just below)
         std::vector<Particle> p_hi = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.04, 0.0, COMM::PI);
         std::vector<Particle> p_lo = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.30, 0.0, COMM::PI);
         const std::vector<int> merged = {3}, split = {2};
-        CHECK(same(runTriple(p_hi, 0.05, true,  0, 32), merged), "S1 hi R, mode 0, triple start: legacy keeps the triple");
-        CHECK(same(runTriple(p_hi, 0.05, false, 0, 32), merged), "S1 hi R, mode 0, binary+single start: legacy merges");
-        CHECK(same(runTriple(p_hi, 0.05, true,  1, 32), merged), "S1 hi R, mode 1, triple start: above R_c stays merged");
-        CHECK(same(runTriple(p_hi, 0.05, false, 1, 32), merged), "S1 hi R, mode 1, binary+single start: above R_c merges");
-        CHECK(same(runTriple(p_lo, 0.30, true,  0, 32), merged), "S1 lo R, mode 0, triple start: legacy keeps the triple");
-        CHECK(same(runTriple(p_lo, 0.30, false, 0, 32), merged), "S1 lo R, mode 0, binary+single start: legacy merges");
-        CHECK(same(runTriple(p_lo, 0.30, true,  1, 32), split),   "S1 lo R, mode 1, triple start: below R_c splits");
-        CHECK(same(runTriple(p_lo, 0.30, false, 1, 32), split),   "S1 lo R, mode 1, binary+single start: below R_c stays apart");
+        CHECK(same(runTriple(p_hi, 0.05, true,  32), merged), "S1 hi R, triple start: above R_c stays merged");
+        CHECK(same(runTriple(p_hi, 0.05, false, 32), merged), "S1 hi R, binary+single start: above R_c merges");
+        CHECK(same(runTriple(p_lo, 0.30, true,  32), split),   "S1 lo R, triple start: below R_c splits");
+        CHECK(same(runTriple(p_lo, 0.30, false, 32), split),   "S1 lo R, binary+single start: below R_c stays apart");
         // bracket of the single-binary boundary: R_c = 3e-7 <-> a_out = 0.284 (m3 = M12)
         std::vector<Particle> p_b1 = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.25, 0.0, COMM::PI);  // R = 4.4e-7
         std::vector<Particle> p_b2 = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.32, 0.0, COMM::PI);  // R = 2.1e-7
-        CHECK(same(runTriple(p_b1, 0.25, true,  1, 32), merged), "S1 bracket: R = 4.4e-7 merges");
-        CHECK(same(runTriple(p_b1, 0.25, false, 1, 32), merged), "S1 bracket: R = 4.4e-7 merges (formation side)");
-        CHECK(same(runTriple(p_b2, 0.32, true,  1, 32), split),   "S1 bracket: R = 2.1e-7 splits");
-        CHECK(same(runTriple(p_b2, 0.32, false, 1, 32), split),   "S1 bracket: R = 2.1e-7 stays apart (formation side)");
+        CHECK(same(runTriple(p_b1, 0.25, true,  32), merged), "S1 bracket: R = 4.4e-7 merges");
+        CHECK(same(runTriple(p_b1, 0.25, false, 32), merged), "S1 bracket: R = 4.4e-7 merges (formation side)");
+        CHECK(same(runTriple(p_b2, 0.32, true,  32), split),   "S1 bracket: R = 2.1e-7 splits");
+        CHECK(same(runTriple(p_b2, 0.32, false, 32), split),   "S1 bracket: R = 2.1e-7 stays apart (formation side)");
         // the boundary falls with N_s by one scale factor, (32/128)^4 = 1/256 of the base (the BTLogH error
         // is set by the substep number while the H4 error is not): at N_s = 128 the bracket R = 2.1e-7
         // merges, and only a deep-sub-boundary R = 2.5e-10 (a ten times tighter inner binary) still splits
         std::vector<Particle> p_deep = makeTriple(0.5, 0.5, 1.0e-4, e_in, 1.0, 0.30, 0.0, COMM::PI);  // R = (1.9e-4/0.30)^3 = 2.5e-10
-        CHECK(same(runTriple(p_b2, 0.32, true,  1, 128), merged), "S1 N_s = 128: R = 2.1e-7 merges (boundary 3e-7*(32/128)^4)");
-        CHECK(same(runTriple(p_b2, 0.32, false, 1, 128), merged), "S1 N_s = 128: R = 2.1e-7 merges (formation side)");
-        CHECK(same(runTriple(p_deep, 0.30, true,  1, 128), split),  "S1 N_s = 128: R = 2.5e-10 still splits");
-        CHECK(same(runTriple(p_deep, 0.30, true,  1, 32),  split),  "S1 N_s = 32: R = 2.5e-10 splits");
-        // LogH groups keep the legacy rule
-        CHECK(same(runTriple(p_lo, 0.30, true,  1, 32, 0), merged), "S1 LogH groups (g_func 0): mode 1 is inert, legacy keeps the triple");
+        CHECK(same(runTriple(p_b2, 0.32, true,  128), merged), "S1 N_s = 128: R = 2.1e-7 merges (boundary 3e-7*(32/128)^4)");
+        CHECK(same(runTriple(p_b2, 0.32, false, 128), merged), "S1 N_s = 128: R = 2.1e-7 merges (formation side)");
+        CHECK(same(runTriple(p_deep, 0.30, true,  128), split),  "S1 N_s = 128: R = 2.5e-10 still splits");
+        CHECK(same(runTriple(p_deep, 0.30, true,  32),  split),  "S1 N_s = 32: R = 2.5e-10 splits");
+        // LogH groups: the gate is out of scope there, the root rule applies; this triple is tight
+        // (apo 0.30 <= r_crit 0.33), so the distance rule keeps it merged
+        CHECK(same(runTriple(p_lo, 0.30, true,  32, 0), merged), "S1 LogH groups (g_func 0): the tight-pair rule keeps the triple");
     }
 
     // ---------- S2: binary-binary quadruple, typing and N_s dependence ----------
@@ -316,45 +314,55 @@ int main() {
         // 1.9e-7 at N_s = 64 and 1.2e-8 at 128. Cells: 0.010 -> 6.9e-3, 0.088 -> 1.0e-5,
         // 0.190 -> 1.0e-6, 0.410 -> 1.0e-7
         const std::vector<int> merged = {4}, split = {2,2};
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.010, 0.0, COMM::PI), 0.010, true,  1, 32), merged), "S2 B-B R = 6.9e-3, N_s 32: merges");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.010, 0.0, COMM::PI), 0.010, false, 1, 32), merged), "S2 B-B R = 6.9e-3, N_s 32: merges (two binaries start)");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.088, 0.0, COMM::PI), 0.088, true,  1, 32), merged), "S2 B-B R = 1.0e-5, N_s 32: merges (above 3e-6)");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, true,  1, 32), split),   "S2 B-B R = 1.0e-6, N_s 32: splits (below 3e-6)");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, false, 1, 32), split),   "S2 B-B R = 1.0e-6, N_s 32: stays apart (two binaries start)");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, true,  1, 64),  merged), "S2 B-B R = 1.0e-6, N_s 64: merges (above 1.9e-7)");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  1, 32),  split),  "S2 B-B R = 1.0e-7, N_s 32: splits");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  1, 64),  split),  "S2 B-B R = 1.0e-7, N_s 64: splits (below 1.9e-7)");
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  1, 128), merged), "S2 B-B R = 1.0e-7, N_s 128: merges (above 1.2e-8)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.010, 0.0, COMM::PI), 0.010, true,  32), merged), "S2 B-B R = 6.9e-3, N_s 32: merges");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.010, 0.0, COMM::PI), 0.010, false, 32), merged), "S2 B-B R = 6.9e-3, N_s 32: merges (two binaries start)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.088, 0.0, COMM::PI), 0.088, true,  32), merged), "S2 B-B R = 1.0e-5, N_s 32: merges (above 3e-6)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, true,  32), split),   "S2 B-B R = 1.0e-6, N_s 32: splits (below 3e-6)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, false, 32), split),   "S2 B-B R = 1.0e-6, N_s 32: stays apart (two binaries start)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, true,  64),  merged), "S2 B-B R = 1.0e-6, N_s 64: merges (above 1.9e-7)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  32),  split),  "S2 B-B R = 1.0e-7, N_s 32: splits");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  64),  split),  "S2 B-B R = 1.0e-7, N_s 64: splits (below 1.9e-7)");
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  128), merged), "S2 B-B R = 1.0e-7, N_s 128: merges (above 1.2e-8)");
         // same geometry as a single-binary triple at N_s = 32: merges (typing)
-        CHECK(same(runTriple(makeTriple(0.9, 0.1, a_in, e_in, 1.0, 0.030, 0.0, COMM::PI), 0.030, true, 1, 32), std::vector<int>{3}), "S2 same tide as a triple at N_s 32: merges (single-binary boundary)");
-        // legacy merges all of them
-        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, true, 0, 32), merged), "S2 B-B R = 1.0e-6, N_s 32, mode 0: legacy merges");
+        CHECK(same(runTriple(makeTriple(0.9, 0.1, a_in, e_in, 1.0, 0.030, 0.0, COMM::PI), 0.030, true, 32), std::vector<int>{3}), "S2 same tide as a triple at N_s 32: merges (single-binary boundary)");
     }
 
     // ---------- S3: penetrating (orbit-crossing) candidates are gated as well ----------
     {
         // e_out = 0.9, r_peri = 4e-3 = 2.1 r_apo (orbit crossing): R = (1.9e-3/4e-3)^3 = 0.107, far above R_c
         std::vector<Particle> p_pen = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.04, 0.9, 0.0);
-        CHECK(same(runTriple(p_pen, 0.05, true,  1, 32), std::vector<int>{3}), "S3 crossing, auto: R = 0.107 merges");
-        CHECK(same(runTriple(p_pen, 0.05, false, 1, 32), std::vector<int>{3}), "S3 crossing, auto: merges (formation side)");
-        CHECK(same(runTriple(p_pen, 0.05, true,  0, 32), std::vector<int>{3}), "S3 crossing, mode 0: legacy keeps the triple");
+        CHECK(same(runTriple(p_pen, 0.05, true,  32), std::vector<int>{3}), "S3 crossing, auto: R = 0.107 merges");
+        CHECK(same(runTriple(p_pen, 0.05, false, 32), std::vector<int>{3}), "S3 crossing, auto: merges (formation side)");
         // the gate is evaluated on the crossing candidate: with a boundary above its R the merge is vetoed
         {
             H4System sys;
             std::vector<int> members = {0,1,2}, offsets = {0,3};
-            sys.init(p_pen, 0.05, members, offsets, 1, 32, 1);
+            sys.init(p_pen, 0.05, members, offsets, 32, 1);
             sys.manager.group_switch_rc_sb = 1.0;
             sys.adjust(true);
             CHECK(same(sys.sizes(), std::vector<int>{2}), "S3 crossing with R_c above its R: the gate vetoes the merge, the triple splits");
         }
         // a light perturber (m3 = 1e-7) on the same crossing orbit: R = 1.1e-8 below R_c: stays split
         std::vector<Particle> p_light = makeTriple(0.5, 0.5, a_in, e_in, 1.0e-7, 0.04, 0.9, 0.0);
-        CHECK(same(runTriple(p_light, 0.05, true,  1, 32), std::vector<int>{2}), "S3 crossing with a light perturber (R = 1.1e-8): splits");
-        CHECK(same(runTriple(p_light, 0.05, false, 1, 32), std::vector<int>{2}), "S3 crossing with a light perturber: stays apart (formation side)");
-        CHECK(same(runTriple(p_light, 0.05, true,  0, 32), std::vector<int>{3}), "S3 crossing with a light perturber, mode 0: legacy keeps the triple");
+        CHECK(same(runTriple(p_light, 0.05, true,  32), std::vector<int>{2}), "S3 crossing with a light perturber (R = 1.1e-8): splits");
+        CHECK(same(runTriple(p_light, 0.05, false, 32), std::vector<int>{2}), "S3 crossing with a light perturber: stays apart (formation side)");
+        // retained limitation, pinned (2026-12-23): the decision is discontinuous at e = 1 for a
+        // penetrating candidate with a bound side. Bound crossing orbit (the case above): the
+        // gate is in scope and the light perturber's tide R = 1.1e-8 is below R_c -- split.
+        // Hyperbolic pair orbit (the star's velocity scaled by 1.1 about the binary c.m.;
+        // v_rel 24 > v_esc 22.4 at r = 4e-3): the gate needs a bound pair orbit, so the root
+        // rule applies and the empty environment (R_env ~ 0) merges the encounter
+        {
+            std::vector<Particle> p = makeTriple(0.5, 0.5, a_in, e_in, 1.0e-7, 0.04, 0.9, 0.0);
+            Float vcm[3] = {Float(0.0), Float(0.0), Float(0.0)};
+            for (int k=0; k<3; k++) vcm[k] = Float(0.5)*(p[0].vel[k] + p[1].vel[k]);
+            for (int k=0; k<3; k++) p[2].vel[k] = vcm[k] + Float(1.1)*(p[2].vel[k] - vcm[k]);
+            CHECK(same(runTriple(p, 0.05, true,  32), std::vector<int>{3}), "S3 hyperbolic crossing with a light perturber: the root rule merges it (e = 1 discontinuity, pinned)");
+            CHECK(same(runTriple(p, 0.05, false, 32), std::vector<int>{3}), "S3 hyperbolic crossing with a light perturber: the formation side merges it");
+        }
         // r_peri = 1e-2 = 5.3 r_apo: hierarchical
         std::vector<Particle> p_hier = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.10, 0.9, 0.0);
-        CHECK(same(runTriple(p_hier, 0.05, true,  1, 32), std::vector<int>{3}), "S3 hierarchical (r_peri = 5.3 r_apo), auto: R = 6.9e-3 merges");
+        CHECK(same(runTriple(p_hier, 0.05, true,  32), std::vector<int>{3}), "S3 hierarchical (r_peri = 5.3 r_apo), auto: R = 6.9e-3 merges");
     }
 
     // ---------- S4: distance rule unchanged, formation and break complementary over the outer orbit ----------
@@ -372,36 +380,33 @@ int main() {
             {
                 H4System sys;
                 std::vector<int> members, offsets;
-                sys.init(p, r_group, members, offsets, 0, 32, 1);
+                sys.init(p, r_group, members, offsets, 32, 1);
                 rc = sys.rCrit();
             }
             const Float d = a_out*(1.0-e_out*cos(E));
             const bool inside = (d < rc);
             const std::vector<int> expect = inside ? std::vector<int>{3} : std::vector<int>{2};
-            std::vector<int> s_break = runTriple(p, r_group, true,  1, 32);   // triple start: break side
-            std::vector<int> s_form  = runTriple(p, r_group, false, 1, 32);   // binary+single start: formation side
-            std::vector<int> s_leg   = runTriple(p, r_group, true,  0, 32);   // legacy
+            std::vector<int> s_break = runTriple(p, r_group, true,  32);   // triple start: break side
+            std::vector<int> s_form  = runTriple(p, r_group, false, 32);   // binary+single start: formation side
             std::ostringstream msg;
             msg<<"S4 E = "<<E<<" d = "<<d<<" r_crit = "<<rc<<" (R = 8.6e-4, above the boundary)";
             CHECK(same(s_break, expect), msg.str()+": break side "+str(s_break));
             CHECK(same(s_form, expect),  msg.str()+": formation side "+str(s_form));
-            CHECK(same(s_leg, expect),   msg.str()+": legacy "+str(s_leg));
-            // below the boundary (a_out = 3: R = 2.5e-10): mode 1 never merges, from either start, wherever the pair is
+            // below the boundary (a_out = 3: R = 2.5e-10): never merges, from either start, wherever the pair is
             std::vector<Particle> q = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 3.0, e_out, E);
             const Float rg2 = 0.5;
             Float rc2 = 0.0;
             {
                 H4System sys;
                 std::vector<int> members, offsets;
-                sys.init(q, rg2, members, offsets, 0, 32, 1);
+                sys.init(q, rg2, members, offsets, 32, 1);
                 rc2 = sys.rCrit();
             }
             const Float d2 = 3.0*(1.0-e_out*cos(E));
             std::ostringstream msg2;
             msg2<<"S4 below the boundary, E = "<<E<<" d = "<<d2<<" r_crit = "<<rc2;
-            CHECK(same(runTriple(q, rg2, true,  1, 32), std::vector<int>{2}), msg2.str()+": triple start splits "+str(runTriple(q, rg2, true, 1, 32)));
-            CHECK(same(runTriple(q, rg2, false, 1, 32), std::vector<int>{2}), msg2.str()+": binary+single stays apart");
-            CHECK(same(runTriple(q, rg2, true,  0, 32), (d2<rc2 ? std::vector<int>{3} : std::vector<int>{2})), msg2.str()+": legacy merges inside r_crit");
+            CHECK(same(runTriple(q, rg2, true,  32), std::vector<int>{2}), msg2.str()+": triple start splits "+str(runTriple(q, rg2, true, 32)));
+            CHECK(same(runTriple(q, rg2, false, 32), std::vector<int>{2}), msg2.str()+": binary+single stays apart");
         }
     }
 
@@ -413,11 +418,11 @@ int main() {
             std::vector<Particle> q = reversed(p);
             std::ostringstream msg;
             msg<<"S5 E = "<<EList[i];
-            CHECK(same(runTriple(p, 0.05, true, 1, 32), runTriple(q, 0.05, true, 1, 32)), msg.str()+": break side, velocities reversed");
-            CHECK(same(runTriple(p, 0.05, false, 1, 32), runTriple(q, 0.05, false, 1, 32)), msg.str()+": formation side, velocities reversed");
+            CHECK(same(runTriple(p, 0.05, true, 32), runTriple(q, 0.05, true, 32)), msg.str()+": break side, velocities reversed");
+            CHECK(same(runTriple(p, 0.05, false, 32), runTriple(q, 0.05, false, 32)), msg.str()+": formation side, velocities reversed");
         }
         std::vector<Particle> p = makeQuad(a_in, e_in, 0.017, 0.0, COMM::PI);
-        CHECK(same(runQuad(p, 0.017, true, 1, 32), runQuad(reversed(p), 0.017, true, 1, 32)), "S5 quadruple, velocities reversed");
+        CHECK(same(runQuad(p, 0.017, true, 32), runQuad(reversed(p), 0.017, true, 32)), "S5 quadruple, velocities reversed");
     }
 
     // ---------- S7: a partner that did not step in this block is represented by its predicted state ----------
@@ -431,7 +436,7 @@ int main() {
         for (int c=0; c<2; c++) {
             H4System sys;
             std::vector<int> members = {0,1}, offsets = {0,2};
-            sys.init(cases[c].first, cases[c].second, members, offsets, 1, 32, 1);
+            sys.init(cases[c].first, cases[c].second, members, offsets, 32, 1);
             sys.h4.groups[0].particles.cm.time = -1.0;
             sys.adjust(true);
             std::ostringstream msg;
@@ -442,19 +447,19 @@ int main() {
         {
             H4System sys;
             std::vector<int> members = {0,1}, offsets = {0,2};
-            sys.init(p_hi, 0.05, members, offsets, 1, 32, 1);
+            sys.init(p_hi, 0.05, members, offsets, 32, 1);
             sys.h4.particles[2].time = -1.0;
             sys.adjust(true);
             CHECK(same(sys.sizes(), std::vector<int>{3}), "S7 inactive single partner: above the boundary merges");
         }
     }
 
-    // ---------- S8: the gate alone decides hierarchical roots; the slowdown rule governs pairing ----------
+    // ---------- S8: the gate alone decides hierarchical roots; the root rule governs pairing ----------
     {
         // triple with a wide eccentric outer orbit (pericenter 0.02 inside r_crit, apocenter outside) and a distant
         // perturber; Pi_in of the root pair at pericenter = 1.25e5, Pi_out = M/0.5^3 = 32 (kappa fails) or 2 (passes).
-        // The root is in the gate's scope (bound inner binary, bound outer orbit, R = 8.6e-4 far above R_c): mode 1
-        // keeps the triple in both cases -- the kappa rule is not consulted there.
+        // The root is in the gate's scope (bound inner binary, bound outer orbit, R = 8.6e-4 far above R_c): the
+        // gate keeps the triple in both cases -- no other rule is consulted there.
         std::vector<Particle> p0 = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.2, 0.9, 0.0);
         for (int c=0; c<2; c++) {
             std::vector<Particle> p = p0;
@@ -462,51 +467,90 @@ int main() {
             pert.mass = (c==0 ? 4.0 : 0.25);
             pert.pos[0] = 0.5;
             p.push_back(pert);
-            std::vector<int> s0, s1, f0, f1;
+            std::vector<int> s1, f1;
             {
                 H4System sys;
                 std::vector<int> members = {0,1,2}, offsets = {0,3};
-                sys.init(p, 0.05, members, offsets, 0, 32, 1);
-                sys.adjust(true);
-                sys.adjust(false);
-                s0 = sys.sizes();
-            }
-            {
-                H4System sys;
-                std::vector<int> members = {0,1,2}, offsets = {0,3};
-                sys.init(p, 0.05, members, offsets, 1, 32, 1);
+                sys.init(p, 0.05, members, offsets, 32, 1);
                 sys.adjust(true);
                 sys.adjust(false);
                 s1 = sys.sizes();
             }
-            f0 = runGroups(p, 0.05, std::vector<int>{0,1}, std::vector<int>{0,2}, 0, 32);
-            f1 = runGroups(p, 0.05, std::vector<int>{0,1}, std::vector<int>{0,2}, 1, 32);
+            f1 = runGroups(p, 0.05, std::vector<int>{0,1}, std::vector<int>{0,2}, 32);
             std::ostringstream msg;
-            msg<<"S8 hierarchical root, perturber case "<<c<<" (0: kappa fails, 1: passes)";
-            CHECK(same(s0, std::vector<int>{3}), msg.str()+": legacy keeps the triple on distance alone "+str(s0));
-            CHECK(same(s1, std::vector<int>{3}), msg.str()+": mode 1 keeps it, the gate decides its scope "+str(s1));
-            CHECK(same(f0, (c==0 ? std::vector<int>{2} : std::vector<int>{3})), msg.str()+": legacy formation "+str(f0));
-            CHECK(same(f1, std::vector<int>{3}), msg.str()+": mode 1 formation, the gate decides "+str(f1));
+            msg<<"S8 hierarchical root, perturber case "<<c<<" (0: strong, 1: moderate)";
+            CHECK(same(s1, std::vector<int>{3}), msg.str()+": the gate keeps the triple regardless of the perturber "+str(s1));
+            CHECK(same(f1, std::vector<int>{3}), msg.str()+": formation, the gate decides "+str(f1));
         }
-        // two singles on the same wide orbit (no bound side: out of the gate's scope): the kappa rule governs
-        // the pairing in both modes -- the strong perturber (case 0) vetoes it, the weak one (case 1) allows it
-        for (int c=0; c<2; c++) {
+        // two singles on the same wide orbit (no bound side: out of the gate's scope): the root rule
+        // (plan section 3.5) applies, R_env = pert_out r^3/(m1+m2) against the single-binary boundary 3e-7 --
+        // the strong perturber (case 0, R_env = 1.3e-4) and the moderate one (case 1, 8e-6) are both above it and
+        // the pair waits for the perturber's S-B approach; the weak one (case 2, 3.2e-8) merges. The retired
+        // slowdown ratio (kappa_org >= 1e-2 <=> R_env <= 1e-4 m1 m2/(m1+m2) = 5e-5 here, m = 1) merged cases 1 and 2.
+        for (int c=0; c<3; c++) {
             Particle q1, q2;
             COMM::Binary bin;
             setOrbit(bin, 1.0, 1.0, 0.2, 0.9);
             COMM::Binary::orbitToParticle(q1, q2, bin, 0.0, 1.0);   // at pericenter: dr = 0.02 inside r_crit
             Particle pert;
-            pert.mass = (c==0 ? 4.0 : 0.25);
+            pert.mass = (c==0 ? 4.0 : (c==1 ? 0.25 : 1.0e-3));
             pert.pos[0] = 0.5;
             std::vector<Particle> p;
             p.push_back(q1);
             p.push_back(q2);
             p.push_back(pert);
-            const std::vector<int> expect = (c==0) ? std::vector<int>() : std::vector<int>{2};
+            const std::vector<int> expect = (c==2) ? std::vector<int>{2} : std::vector<int>();
             std::ostringstream msg;
-            msg<<"S8 pairing of singles, perturber case "<<c<<" (kappa "<<(c==0?"fails":"passes")<<")";
-            CHECK(same(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 0, 32), expect), msg.str()+": legacy "+str(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 0, 32)));
-            CHECK(same(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 1, 32), expect), msg.str()+": mode 1, same decision (out of the gate's scope)");
+            msg<<"S8 pairing of singles, perturber case "<<c<<" (0: strong, 1: moderate, 2: weak)";
+            CHECK(same(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 32), expect), msg.str()+": the root rule "+str(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 32)));
+        }
+        // the unbound (penetrating) branch follows the same root rule as the bound one: a hyperbolic flyby
+        // inside r_crit merges only in a quiet environment. R_env = pert_out r^3/(m1+m2) = 3.2e-5 (m_pert/1):
+        // strong (case 0, 1.3e-4) and moderate (case 1, 8e-6) wait, weak (case 2, 3.2e-8) merges -- the same
+        // decisions as the bound pairing above with the same perturbers. The retired slowdown ratio passed
+        // case 1 (kappa = 1e-6 (m1 m2/r^3)/pert_out = 0.0156/m_pert >= 1e-2 for m_pert <= 1.56).
+        for (int c=0; c<3; c++) {
+            std::vector<Particle> p;
+            Particle q1, q2, pert;
+            q1.mass = q2.mass = 1.0;
+            q1.pos[0] = -0.01;  q2.pos[0] = 0.01;
+            q1.vel[0] = -10.0;  q2.vel[0] = 10.0;   // relative speed 20, above the escape speed 14 at dr = 0.02
+            pert.mass = (c==0 ? 4.0 : (c==1 ? 0.25 : 1.0e-3));
+            pert.pos[0] = 0.5;
+            p.push_back(q1);
+            p.push_back(q2);
+            p.push_back(pert);
+            const std::vector<int> expect = (c==2) ? std::vector<int>{2} : std::vector<int>();
+            std::ostringstream msg;
+            msg<<"S8 hyperbolic flyby, perturber case "<<c<<" (0: strong, 1: moderate, 2: weak)";
+            CHECK(same(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 32), expect), msg.str()+": one rule with the bound branch "+str(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 32)));
+        }
+        // the break side is the exact inverse: the same flyby started as a group (the perturber
+        // outside r_crit) survives the start-flag adjust and dissolves on the second adjust in
+        // the strong and moderate environments, survives in the weak one; and the root-rule
+        // boundary falls with N_s like the gate's: at N_s = 128 it is 3e-7*(32/128)^4 = 1.2e-9,
+        // so the weak case (R_env = 3.2e-8) waits as well
+        for (int c=0; c<3; c++) {
+            std::vector<Particle> p;
+            Particle q1, q2, pert;
+            q1.mass = q2.mass = 1.0;
+            q1.pos[0] = -0.01;  q2.pos[0] = 0.01;
+            q1.vel[0] = -10.0;  q2.vel[0] = 10.0;
+            pert.mass = (c==0 ? 4.0 : (c==1 ? 0.25 : 1.0e-3));
+            pert.pos[0] = 0.5;
+            p.push_back(q1);
+            p.push_back(q2);
+            p.push_back(pert);
+            H4System sys;
+            sys.init(p, 0.05, std::vector<int>{0,1}, std::vector<int>{0,2}, 32, 1);
+            sys.adjust(true);
+            sys.adjust(false);
+            const std::vector<int> expect = (c==2) ? std::vector<int>{2} : std::vector<int>();
+            std::ostringstream msg;
+            msg<<"S8 hyperbolic flyby break side, perturber case "<<c;
+            CHECK(same(sys.sizes(), expect), msg.str()+" (start as a group, second adjust): "+str(sys.sizes()));
+            if (c==2)
+                CHECK(same(runGroups(p, 0.05, std::vector<int>(), std::vector<int>(), 128), std::vector<int>()), "S8 weak perturber at N_s 128: the scaled boundary 1.2e-9 vetoes the merge");
         }
     }
 
@@ -525,11 +569,10 @@ int main() {
         // higher-order (binary-binary) boundary 3e-6; the inner level holds on its own:
         // R = (0.5/1.0)(1.9e-3/0.02)^3 = 4.3e-4 above the single-binary boundary 3e-7 -- merges at every N_s
         const std::vector<int> merged = {4}, apart = {3};
-        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 1, 32), merged), "S9 ((a,b),c)+d at N_s 32: the root tide on the subtree's own orbit merges");
-        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 1, 128), merged), "S9 ((a,b),c)+d at N_s 128: merges");
-        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 1, 128), merged), "S9 triple + single start at N_s 128: merges");
-        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 1, 32), merged), "S9 triple + single start at N_s 32: the subtree's own orbit (not its innermost) sets the tide");
-        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 0, 32), merged), "S9 triple + single start at N_s 32, legacy: merges");
+        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 32), merged), "S9 ((a,b),c)+d at N_s 32: the root tide on the subtree's own orbit merges");
+        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 128), merged), "S9 ((a,b),c)+d at N_s 128: merges");
+        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 128), merged), "S9 triple + single start at N_s 128: merges");
+        CHECK(same(runGroups(p, 0.1, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 32), merged), "S9 triple + single start at N_s 32: the subtree's own orbit (not its innermost) sets the tide");
         // an inner level that fails on its own: a light companion (0.02) at 0.095 around the inner binary
         // gives R = (0.02/1.0)(1.9e-3/0.09025)^3 = 1.9e-7, below the single-binary boundary, while the
         // root tide (0.005/1.02)(0.09975/0.070)^3 = 0.014 is far above the higher-order boundary -- the
@@ -546,7 +589,7 @@ int main() {
         addOrbit(q, 0.005, 0.07, 0.0, 0.0);         // d: circular at 0.07 (the root pair pericentre)
         {
             H4System sys;
-            sys.init(q, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 1, 32, 1);
+            sys.init(q, 0.1, std::vector<int>{0,1,2,3}, std::vector<int>{0,4}, 32, 1);
             sys.adjust(true);
             CHECK(same(sys.sizes(), std::vector<int>{3}), "S9 inner level below its own boundary: the group peels one level per adjust (d leaves although the root tide holds)");
             sys.adjust(false);
@@ -557,7 +600,6 @@ int main() {
     // ---------- S10: the boundary and its step-scale factor ----------
     {
         H4System sys;
-#ifdef AR_G_FUNC
         const Float tol = 1.0e-6;
         Float rc;
         rc = sys.manager.groupSwitchRc(0, 32);    CHECK(closeTo(rc, 3.0e-7, tol), "S10 single-binary base at N_s 32 (paper)");
@@ -577,9 +619,6 @@ int main() {
         CHECK(closeTo(sys.manager.groupSwitchRc(1, 128), 3.0e-6, tol), "S10 slope 0: binary-binary resolution independent");
         CHECK(closeTo(sys.manager.groupSwitchRc(0, 128), 3.0e-7, tol), "S10 slope 0: single-binary resolution independent");
         sys.manager.group_switch_rc_slope = 4.0;
-#else
-        (void)sys;
-#endif
     }
 
     // ---------- S12: round-off floor of the AR step controller ----------
@@ -600,7 +639,7 @@ int main() {
             const Float ecca_out = 0.5*COMM::PI*k;
             const Float ecca_in  = COMM::PI;
             std::vector<Particle> p = makeTriple(0.002, 0.002, a_np, e_np, 0.004, 7.7e-4, 0.5, ecca_out, ecca_in);
-            sys.init(p, 1.0e-2, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 0, 32, 1, 1.0e-6);
+            sys.init(p, 1.0e-2, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 32, 1, 1.0e-6);
             auto& g = sys.h4.groups[0];
             const Float e_ref = mag(g.getEtotSlowDownRef());
             g.integrateToTime(t_end);
@@ -636,7 +675,7 @@ int main() {
         {
             H4System sys;
             std::vector<Particle> p = makeTriple(0.002, 0.002, a_np, e_np, 0.004, 7.7e-4, 0.5, COMM::PI, COMM::PI);
-            sys.init(p, 1.0e-2, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 0, 32, 1, 1.0e-6);
+            sys.init(p, 1.0e-2, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 32, 1, 1.0e-6);
             auto& g = sys.h4.groups[0];
             Float xsum = 0.0;
             for (int i=0; i<3; i++) { Float x2=0.0; for (int c=0;c<3;c++) x2 += g.particles[i].pos[c]*g.particles[i].pos[c]; xsum += sqrt(x2); }
@@ -653,7 +692,7 @@ int main() {
         {
             H4System sys;
             std::vector<Particle> p = makeTriple(0.002, 0.002, a_np, e_np, 0.004, 7.7e-4, 0.5, COMM::PI, COMM::PI);
-            sys.init(p, 1.0e-2, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 0, 32, 1, 0.03125);
+            sys.init(p, 1.0e-2, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 32, 1, 0.03125);
             auto& g = sys.h4.groups[0];
             const Float kappa_inv = g.getEpotSlowDown()/g.getEpot();
             const Float e_ref = mag(g.getEtotSlowDownRef());
@@ -682,7 +721,7 @@ int main() {
         {
             H4System sys;
             std::vector<Particle> p = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.04, 0.0, COMM::PI);
-            sys.init(p, 0.05, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 0, 32, 1);
+            sys.init(p, 0.05, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 32, 1);
             CHECK(sys.h4.groups[0].calcEnergyRoundoffFloor()<1.0e-13, "S12 wide hierarchy: floor < 1e-13");
         }
     }

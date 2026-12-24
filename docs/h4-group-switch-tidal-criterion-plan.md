@@ -246,19 +246,21 @@ group until the far edge), i.e. it is itself time-asymmetric.
 ### 3.4 Options and code changes
 
 - `HermiteIntegrator`: each side of a candidate is a binary-tree node
-  directly (`tidalGate` takes the two node pointers, each side's total mass,
-  and the pair orbit; a single particle side passes a null pointer -- it has
-  no orbit of its own); `tidalGateNode` evaluates one tree node with O(1)
-  reads of that node (`isMemberTree`, `getMemberAsTree`, `m1`, `m2`, `semi`,
-  `ecc`) and is used both for the group root (the break side) and for every
-  internal node in the bottom-up pass; the caller precomputes the gate and
-  `groupedCriterion` takes the result -- within the gate's scope the gate
-  alone decides (the slowdown rule is not consulted), elsewhere the legacy
-  rule applies. The `GroupSwitchSide` struct and its fill helpers
+  directly (`groupedCriterion` takes the two side-orbit pointers, each
+  side's total mass, and the pair orbit; a single particle side passes a
+  null pointer -- it has no orbit of its own; the tidal gate is evaluated
+  INSIDE groupedCriterion from these, one entry point); `tidalGateNode`
+  evaluates one tree node with O(1) reads of that node (`isMemberTree`,
+  `getMemberAsTree`, `m1`, `m2`, `semi`, `ecc`) and is used by the
+  break-side subtree walk `subtreeHoldsOnItsOwn` (recursion below the root;
+  the root's own gate is part of groupedCriterion). The `GroupSwitchSide`
+  struct and its fill helpers
   (`groupSwitchFillSide`, `groupSwitchFillSidesRoot`) were removed 2026-12-22:
   every field they collected is a direct node read (the side mass falls back
   to the node's `m1+m2` when the caller's c.m. mass is not positive).
-  The parameters live in `HermiteManager` under `AR_G_FUNC` (declared like
+  The parameters live in `HermiteManager` unconditionally (the `AR_G_FUNC`
+  guard was lifted with the 2026-12-23 unification: `groupedCriterion`, compiled
+  in every build, needs them; declared like
   the other members and initialized in the constructor list); nothing is
   added to the binary dumps or to the output columns (they appear in the
   startup summary), so the log layout is unchanged. The class carries no
@@ -268,20 +270,204 @@ group until the far edge), i.e. it is itself time-asymmetric.
   merge/split override (`group_switch_r2_force`) of the earlier versions
   were removed on 2026-12-21 — the integrator has no test- or print-only
   member, and `ADJUST_GROUP_DEBUG` is back to its pre-gate content.
-- `hermite.cxx` options (BTLogH build): `--group-switch <0|1>` (needs
-  `--g-func 1`), `--group-switch-rc-sb`, `--group-switch-rc-bb`,
-  `--group-switch-rc-slope` (v1.3, 2026-12-21: the twelve boundary options
-  of v1/v1.2 are replaced by these three — the paper value per type plus
-  one step-scale slope; `--group-switch-kenc` was removed with the
-  exemption), plus the three e-auto-step options of the AR driver
-  (`--ecc-auto-step`, `-e`, `-de`), which need `--g-func 1` when armed.
-  The diagnostic and test options (`--group-switch-trace`, `--audit`,
-  `-r2`) are gone. The matched controls of the tests use the boundary
-  itself: `--group-switch 1 --group-switch-rc-sb 1e30
-  --group-switch-rc-bb 1e30` keeps every gated candidate apart and the
-  boundary `1e-30` merges every gated candidate — bitwise identical to the
-  former `--group-switch-r2 2` / `1` on the seed-6 cluster window.
-- Mode 0 (legacy) must stay bitwise identical (default until P3 passes).
+
+- `hermite.cxx` options (BTLogH build): `--group-switch-rc-sb`,
+  `--group-switch-rc-bb`, `--group-switch-rc-slope` (v1.3, 2026-12-21: the
+  twelve boundary options of v1/v1.2 are replaced by these three — the paper
+  value per type plus one step-scale slope; `--group-switch-kenc` was removed
+  with the exemption), plus the three e-auto-step options of the AR driver
+  (`--ecc-auto-step`, `-e`, `-de`), which need `--g-func 1` when armed. The
+  `--group-switch <0|1>` mode option was removed with the 2026-12-23
+  unification: the criterion is always on. The diagnostic and test options
+  (`--group-switch-trace`, `--audit`, `-r2`) are gone. The matched controls
+  of the tests use the boundary itself:
+  `--group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30` keeps every gated
+  candidate apart and the boundary `1e-30` merges every gated candidate;
+  since the unification the boundary is shared with the root rule (the gate
+  merges above it, the root rule below it), so the controls force the gate
+  branch only — an out-of-scope pair follows the opposite branch.
+- The legacy rule is no longer reachable at runtime (unified 2026-12-23):
+  reproduce it from the git history (4371574) or a preserved binary; the
+  pre-unification scan records stay the reference. The bench tool takes the
+  legacy binary as `--legacy-binary` / `HERMITE_BTLOGH_LEGACY`.
+
+### 3.5 Unified root rule and criterion unification (2026-12-23; implemented in the working tree, uncommitted)
+
+The kappa rule and the tidal gate measure the same dimensionless family
+(external perturbation / internal binding), but in different
+normalizations. The gate: `R = (M_other/M_k)(r_apo,k/r_peri,o)^3`, geometry
+at the pericenter, unit-free. Kappa: `kappa_org = kappa_ref ·
+pert_in/pert_out` with `pert_in = m1 m2/r^3` and `pert_out =
+-|a|^2/(pot G) ≈ M_env/d^3` (the collective field at the pair's c.m.), so
+
+    pert_out/pert_in = R_env · (m1+m2)/(m1 m2),    R_env = (M_env/M_pair)(r/d)^3
+
+**the slowdown ratio carries a mass factor.** The legacy threshold
+`kappa_org >= 1e-2` therefore means `R_env <= 1e-4 · m1 m2/(m1+m2)`:
+1e-7 at N = 500 equal masses, 5e-8 at N = 1000, 5e-5 at unit masses (m = 1)
+— the same rule is physically hundreds of times looser at one mass scale
+than at another (why `--slowdown-ref` has to be tuned per unit system).
+
+The unified root rule removes that factor by converting the same field
+measurement into the gate's normalization (all terms already computed in
+`groupedCriterion`; no new neighbour loops):
+
+    R_env = pert_out · r^3/(m1+m2),   compared with R_c(S-B) (N_s-scaled)
+
+- **Wide bound pair (apo > r_crit)**: merged iff `R_env < R_c(S-B)`.
+  A quiet environment merges the pair unconditionally; a strong one lets
+  the pair wait for the perturber's S-B/B-B approach through the normal
+  cascade (it is nearby by definition; one adjust of latency). Tight pairs
+  (apo <= r_crit) always merge; the distance rule comes first.
+- **Unbound (penetrating) candidates** follow the same rule: `R_env` is the
+  tide/binding ratio of the relative orbit, and the relative motion is set
+  by the pair's total mass, so no own orbit is needed — one rule for bound
+  and unbound pairs (the retired slowdown ratio passed unit-mass flybys
+  with `m_pert <= 1.56`: `kappa = 0.0156/m_pert`).
+- **Break of a plain binary**: the same predicate (unbound, beyond
+  r_crit, or `R_env >= R_c(S-B)`) — form and break stay exact inverses.
+- **No mode switch** (the author's decision, 2026-12-23: the legacy rule is
+  reproducible from the git history and the preserved binaries, so no
+  compatibility branch is kept): the criterion above is the only rule.
+  Kappa, its threshold and the slowdown references left `groupedCriterion`
+  (an `AR::SlowDown` local, the `AR_SLOWDOWN_MASSRATIO` reference block and
+  a mode `if` gone); the strength test applies at all member counts on the
+  break side, the internal-node gate check and the one-time partner state
+  are unconditional, and plain (non-g-func) builds get the root rule as
+  well (the gate stays BTLogH-scoped).
+
+Adopted from the author's proposal (2026-12-23): kappa is an old,
+never-accuracy-calibrated rule; the direction asymmetry between the two
+rules is not a contradiction — they compare different pairs (environment
+on pair vs parent on child).
+
+**History of the root-rule variants** (mode-1 arms against the same-binary
+mode-0 baseline, before the unification; the mode-0 arms of the unit tests
+were removed with it, 150 checks -> 118):
+
+- *Unconditional version* (bound => merge, 2026-12-23): accuracy unchanged
+  (paired median m1/m0 0.285 against 0.269; s6 14x better, s3 2x worse),
+  transitions 1079 against 946. Cost: no effect attributable to the rule —
+  seed 5 needs 820 s here and **748 s under the committed rule in the
+  original scan** (mode 0: 341 s): seed 5 is inherently slow in mode 1 — one
+  tight quadruple stays split and its centres of mass set the step cadence
+  (*Seed 5 diagnosed* below, item 10). (An earlier version of
+  this record attributed a cost wall to the rule — the reference's duration
+  had not been checked; lessons-learned 2026-12-23.)
+- *Guarded version* (this section, `R_c(S-B)` = 3e-7): unit tests 150/150
+  (S8: strong 1.3e-4 and moderate 8e-6 environments wait, weak 3.2e-8
+  merges; the legacy ratio would accept up to 5e-5 at these masses); mode 0
+  bitwise identical; PeTar compiles. Cluster, all seven seeds: median
+  1.15e-7, worst 1.06e-6, transitions 1089, paired median m1/m0 0.297
+  against 0.285 (unconditional) and 0.269 (committed) — the three mode-1
+  variants are equivalent within the seed noise (seed 5: identical
+  decisions, error, transitions and step counts in the guarded and the
+  unconditional runs). The root rule does not touch this population
+  measurably: the gate's hierarchical decisions dominate, and wide
+  single-single pairs are rare here. Its value is conceptual — a unit-free
+  pair rule instead of the mass-scale-dependent slowdown ratio.
+
+**Unified build** (2026-12-23, working tree): unit tests 124/124 in both
+  variants (the mode-0 arms removed, the unbound branch re-derived: the
+  moderate-perturber hyperbolic flyby now waits like the bound pair, the
+  weak one merges — the retired ratio would have merged the moderate one;
+  added the break-side inverse, the N_s = 128 root-rule boundary and the
+  e = 1 discontinuity pin); the gate evaluation moved inside
+  groupedCriterion (one entry point; the callers pass the side orbits) and
+  the break-side internal-node check became a recursive subtree walk —
+  bitwise identical to the pre-refactor build on cluster seeds 1 and 6
+  (physical columns, timing fields stripped). PeTar compiles. Cluster, the
+  boundary-scan population, 7 seeds, t = 0.05, the unified binary against
+  the legacy binary built from 4371574 (both arms of one 14-run batch):
+  paired eps median ratio 0.297 (six seeds 2-14x better, s7 5.8x worse —
+  the same worst seed and value, 1.06e-6, as every mode-1 variant), worst
+  1.06e-6 against 1.65e-6, transitions 1089 against 1115, `prof_tot` lower
+  on 4/7 seeds (median ratio 0.34); seed 5 stays the slow one (727 s
+  against 287 s, the split quadruple of item 10) with numbers identical to
+  the guarded mode-1 run (3.10e-7, 168 transitions, 4.07e8 AR steps) — on
+  this population the unified criterion makes exactly the guarded version's
+  decisions (at N = 500 equal masses the retired kappa boundary is
+  R_env <= 1e-7, within 3x of R_c = 3e-7, so the unbound branch rarely
+  differs). (An earlier version of this record quoted seed 5's first output
+  row — the run was still in progress; summaries must be built from
+  completed runs only, lessons-learned 2026-12-23.)
+
+**Seed 5 diagnosed** (2026-12-23; debug build for the decisions, instrumented
+scratch builds of the first interval for the cost chain, one intervention run
+to t = 0.05; the slow seed of every mode-1 variant, 750-820 s against 341 s
+in mode 0): the time is entirely AR integration (`prof_AR` = the total;
+Hermite singles 2 s; `prof_adjust`, which contains checkNewGroup, 0.32 s of
+651 s). Exactly one system differs between the modes — the binary-binary
+hierarchy (474, 381) + (376, 201), gate strength R = 2.56e-7, both inner
+binaries a = 2e-6 (P_in = 2.8e-7, the tightest of the five candidates), outer
+a = 9.7e-4, q = 5.2e-4, apo = 1.4e-3, e_o = 0.46, P_o = 2.1e-3; isolated
+(nearest other star 0.135 away). Mode 0 merges it (the outer pair passes
+kappa easily) and churns on the distance rule (8 formations, 7 breaks in the
+first interval); the gate vetoes it in mode 1, so the two binaries stay
+separate 2-member groups whose outer orbit crosses r_crit. The other four
+hierarchies behave identically in both modes (two stable merged groups, two
+with the same distance-rule churn). Cost chain:
+
+1. *Why the two binaries step at 5e-7.* For a resolved group the Hermite
+   force on its centre of mass is the mass-weighted sum of its members'
+   forces (`calcOneGroupMemberAccJerkNB`), each member seeing every other
+   group's members individually (`Neighbor::checkGroupResolve`, "always
+   resolve" since 2020-04). The c.m. acceleration therefore carries the
+   quadrupole terms of the inner orbits — own and companion's — of relative
+   amplitude (s/r)^2 ≈ 1e-5 … 4e-5 here, oscillating at P_in, which no c.m.
+   step resolves. Measured at the step times of that c.m. (35217 events):
+   |a| 8.7e3 (the two-body value), |ȧ| 5.9e7, |ä| 7.2e12, |a⃛| 2.9e19 — the
+   last one four orders above a smooth Kepler orbit (2.7e15), with the
+   finite-difference signature of an under-resolved component
+   |a⃛|·h^3 = 0.33, |ä|·h^2 = 0.36 (amplitude ≈ 0.03). The fourth-order
+   criterion returns 6.1e-7 (median; mostly 2.4e-7 … 9.5e-7 on the grid)
+   against ~1e-5 for a smooth field; with |ä| ≈ 4A/dt^2 and
+   |a⃛| ≈ 8A/dt^3 the fixed point is dt ≈ 8A/(η_4^2 |ȧ|) = 4e-7. No
+   artificial limit is involved (`dt_limit` = dt_max), and the same
+   signature appears on every other resolved group with a close companion
+   (next slot: 0.32 / 0.39).
+2. That binary owns 72 % of the step times (13706 of 18944; mode 0: 7098 in
+   total, 53 % owned by the single 173) — `H4_step_group` 2.0e5 against
+   4.1e4 (4.8x) are these c.m. steps.
+3. Every step lands every AR group (`integrateGroupsOneStep`): 18944
+   landings per group against 7098.
+4. Inside the shorter landing intervals the AR step controller settles at a
+   smaller step for the unrelated quadruple (16, 197) + (405, 334) (0.8
+   away, κ = 1): real time per AR step in the first 10 / 10-99 / ≥ 100 steps
+   of a landing 7.7e-9 / 3.3e-9 / 2.6e-9 (mode 0) against 7.2e-9 / 7.7e-10 /
+   3.0e-10 (mode 1) — 2584 steps per landing against 835: same entry step,
+   asymptote 8.4x smaller; not attributed (item 10b).
+5. That quadruple takes 4.89e7 of the 6.23e7 AR steps of the first interval
+   (78.5 %; 5.9e6 in mode 0); the two binaries themselves 4.9e5 each (0.8 %
+   each, 26 steps per landing). Total AR steps 1.95x in the interval, wall
+   time 2.2x over the run.
+
+*Intervention* (scratch build, production code untouched; the c.m. force
+evaluated at the c.m. position — point masses for singles and group centres —
+with the members' neighbour lists unchanged), seed 5 to t = 0.05:
+
+| run | c.m. steps | AR steps | time | max abs(dE/E) | transitions |
+|---|---|---|---|---|---|
+| mode 0, production | 41389 | 1.655e8 | 295 s | 8.93e-7 | 238 |
+| mode 0, c.m. force at the c.m. | 5939 | 1.264e8 | 207 s | 1.26e-6 | 238 |
+| mode 1, production | 199490 | 4.069e8 | 756 s | 3.10e-7 | 168 |
+| mode 1, c.m. force at the c.m. | 14513 | 5.795e7 | 103 s | 9.03e-7 | 185 |
+
+The chain is confirmed: with a smooth c.m. force mode 1 drops below mode 0
+in cost (first interval 3499 c.m. steps against 41640, 2.62e7 against
+6.23e7 AR steps, 50 s against 115 s). The diagnostic root boundary 0 (no
+wide single-single pair ever merges) leaves seed 5 slow (773 s,
+`H4_step_group` 1.99e5 unchanged), confirming the root rule is not involved.
+Two consequences: (i) the accuracy advantage of mode 1 on this seed (3.1e-7
+against 8.9e-7) disappears with the smooth c.m. force (9.0e-7) — it was the
+over-resolution of the split hierarchy's outer orbit by the 5e-7 steps, not
+the representation; whether the cluster median (m1/m0 0.27) behaves the same
+is open (item 10c). (ii) The cost of a split hierarchy is set by the Hermite
+c.m. step law, not by checkNewGroup. An earlier version of this record
+attributed the cost to the candidate re-evaluation pinning the centres of
+mass to the finest blocks — no such limit exists (lessons-learned
+2026-12-23). Follow-up: item 10.
+
 
 ## 4. Time symmetry: is the current switching strictly time-symmetric?
 
@@ -459,6 +645,10 @@ mechanism (this plan keeps open items and pointers only), skill assets
 author signs off (§10, item 7).
 
 ## 6. Test design
+
+(Mode-0 bitwise anchors are retired by the 2026-12-23 unification, §3.5: the
+legacy side is a pre-unification binary; the TS records below keep their
+pre-unification wording.)
 
 Conventions for all tests:
 
@@ -925,26 +1115,85 @@ Remaining:
    off by default when `--group-switch 1`) — after TS4 (f, i).
 4. K_enc: withdrawn 2026-12-21 — see §3.1 and lessons-learned 2026-12-21.
 5. **Time-symmetry tiers** T2/T3 after P0a and TS6.
-6. **Default flip** to mode 1 after P3.
-7. **PeTar phase**: separate go/no-go after P3 (§9).
-8. **Commit scope** (needs the author's confirmation; updated 2026-12-22 after
-   the first slice landed): already committed — `block_time_step.h` (MPFR
+6. Default flip: mooted 2026-12-23 — the unification removed the mode switch
+   (the criterion is always on); the recalibration confirmation continues
+   under item 1 and the cost/accuracy confound under item 10c.
+7. **PeTar phase**: separate go/no-go after P3 (§9). The unification makes
+   the criterion active in PeTar BY DEFAULT once PeTar syncs SDAR: its build
+   defines `AR_G_FUNC_BTLOGH` and the hard layer defaults `--ar-g-func 1`, so
+   the gate is in scope there (not just the root rule), and the boundaries
+   are fixed defaults — PeTar has no CLI for them. T3 and the functional
+   smoke must pass before any sync (also item 10c: the c.m.-step cost
+   mechanism applies to PeTar's hard layer unchanged).
+9. (executed 2026-12-23 and superseded by the unification, §3.5: the root rule
+   is implemented for bound and unbound pairs alike and the mode-0 bitwise
+   anchor concept is retired with the mode switch; the cluster comparison of
+   the unified build against the legacy binary replaces the same-binary
+   m1/m0 comparison; the longer-t confirmation continues under item 1.)
+8. **Commit scope** (needs the author's confirmation; updated 2026-12-23 after
+   the unification): already committed — `block_time_step.h` (MPFR
    sqrt, `69f0e7c`), `src/AR/symplectic_integrator.h` (round-off floor,
    `c61cdc9`), and the non-criterion slice `b449057` (e-auto-step wiring,
    `ar-controller`/`etot_sd`/sidecar notes, `BUG_*.md`, two lessons entries,
    the SKILL ecc-auto-step and reverse-at rows). The remaining criterion
-   commit: `src/Hermite/hermite_integrator.h`, the group-switch option
-   blocks of `sample/Hermite/hermite.cxx`, the unit test
-   `sample/test/group_switch_test.cxx` with its Makefile targets, the bench
-   tool `sample/test/group_switch_bench.py` (gen / cluster / jobs / run /
-   summarize; the former four tool files merged into it 2026-12-22), this plan,
-   `docs/legacy_group_criteria_notes.md` (gate section and values), the
-   SKILL `--group-switch` row, `minimal-question-sets.md`, `HANDOFF.md`,
-   `binary-scenario-map.md`, the `AGENTS.md` documentation-listing line, the
-   group-switch lessons entries (and the category reorganization that
-   created the Hermite Driver / Group Switching Criterion categories); keep
-   the two untracked `docs/*.pdf` out; bump `VERSION` in the same commit
-   (SDAR has no `release.note`).
+   commit: `src/Hermite/hermite_integrator.h` (the unified criterion: kappa
+   retired, the mode switch and the guarded branch gone, the root rule for
+   bound and unbound pairs), the group-switch option blocks of
+   `sample/Hermite/hermite.cxx` (`--group-switch` removed), the unit test
+   `sample/test/group_switch_test.cxx` with its Makefile targets (mode arms
+   removed, 118 checks), the bench tool `sample/test/group_switch_bench.py`
+   (gen / cluster / jobs / run / summarize; `--legacy-binary` for the legacy
+   arm), this plan, `docs/legacy_group_criteria_notes.md` (gate section and
+   values), the SKILL `--group-switch-rc-*` row,
+   `minimal-question-sets.md`, `HANDOFF.md`, `binary-scenario-map.md`, the
+   `AGENTS.md` documentation-listing line, the group-switch lessons entries
+   (and the category reorganization that created the Hermite Driver / Group
+   Switching Criterion categories); keep the two untracked `docs/*.pdf` out;
+   bump `VERSION` in the same commit (SDAR has no `release.note`).
+10. **Centre-of-mass step law of resolved groups** (measured on seed 5, §3.5
+    *Seed 5 diagnosed*): the Hermite c.m. force of a resolved group is the
+    mass-weighted sum of its members' forces, so it carries the inner-orbit
+    quadrupole terms and the fourth-order criterion cuts the c.m. step to
+    ≈ 8A/(η_4^2 |ȧ|) — 5e-7 instead of ~1e-5 for the seed-5 pair — and every
+    AR group re-lands at each of those steps. Evaluating the c.m. force at the
+    c.m. position (scratch build) removes 93 % of the c.m. steps in mode 1
+    and makes the split representation cheaper than the merged one (5.8e7
+    against 1.26e8 AR steps in mode 0 with the same force law), at a 2.9x
+    larger energy error on that seed. Open: (a) decide whether the c.m. force
+    may drop the quadrupole terms — they buy continuity with the members'
+    trajectory at group formation/break and an over-resolved outer orbit;
+    needs the consistency check with the AR internal integration (frame
+    acceleration = mass average of the member accelerations) and the
+    potential bookkeeping (`ForceH4::pot`); (b) the AR controller's
+    asymptotic step for an isolated quadruple depends on the landing cadence
+    (3.0e-10 at 0.7 P_in landings against 2.6e-9 at 1.8 P_in, same entry
+    step) — attribute before touching, with item 1a (ii)/(iii); (c) the
+    accuracy/cost confound of the m0/m1 comparison: before any recalibration
+    (item 1) or default flip (item 6), run the boundary-scan population with
+    the c.m. force at the c.m. position in both modes and compare errors and
+    cost — if m1's advantage vanishes, the 0.27 median measures
+    over-resolution, not the representation; this, not the O(N) force per
+    outer-orbit step named in item 1, is the measured cost term of the split
+    representation. PeTar shares this Hermite layer, so (a) is a candidate
+    performance fix for production runs as well (not measured there).
+11. **Cut at the failing node instead of the root** (design option, 2026-12-24,
+    not implemented): `breakGroups` always splits at the root pair (the
+    upper-most pair), so a deep internal-node veto dissolves the group one
+    tree level per adjust -- the failing pair stays over-grouped for one
+    adjust per level of depth (S9: d leaves, then c; two adjusts). Cutting
+    at the failing node would separate the vetoed pair immediately, but the
+    parent chain collapses to its sibling branch: in S9 the first adjust
+    would also eject d (everything above the failing node is a single
+    there), and the pieces must re-form through checkNewGroup -- the pair
+    criterion vets the (binary, c/d) re-merges there (tides 1.9e-7 / 1.0e-7
+    below the boundary), but a group whose root tide held would re-merge:
+    fewer, larger transitions against the current many, small ones (each
+    transition resets the step sequence and injects O(1e-3) E_bin, §4).
+    Implementation: checkBreak records the failing node and passes it to
+    breakGroups (getTwoBranch... evaluated at that node); the branch rebuild
+    is unchanged. Validation: the S9 expectations change (one adjust instead
+    of two), the cluster transition counts, and the transition-injection
+    statistics of §4.
 
 ## 11. References
 

@@ -50,7 +50,7 @@ Only ask for parameters that are both missing AND required for the scenario.
 | 12 | Interrupt detection `-i` | `-i <0|1|2>` | 0=off, 1=modify, 2=record | 0 — confirm |
 | 13 | Slowdown ref | `--slowdown-ref` | Perturbation ratio for slowdown | 1e-6 |
 | 14 | Slowdown timescale max | `--slowdown-timescale-max` | Max timescale for slowdown factor | time-end |
-| 15 | Group switching | `--group-switch <0\|1>` | 1 = tidal-strength gate on merges of candidates with a bound component, hierarchical or orbit-crossing (BTLogH build, `--g-func 1`) — see SKILL Hermite table | 0 |
+| 15 | Group switching | `--group-switch-rc-sb` etc. | Tidal-strength membership criterion (always on since 2026-12-23, no mode option): boundaries 3e-7 / 3e-6 / slope 4 — see SKILL Hermite table; the legacy rule needs a pre-unification binary | 3e-7 / 3e-6 / 4 |
 | 16 | Ecc-auto-step | `--ecc-auto-step <n>` | Pericenter step subdivision (BTLogH build, `--g-func 1`) | 0 (off) |
 
 **Enforcement rule**: Items #1-4 are mandatory. For systems with N > 10, `-r-group` is particularly critical — a wrong value causes either missed groups or false positives. Items #5-16 have reasonable defaults but confirm for production.

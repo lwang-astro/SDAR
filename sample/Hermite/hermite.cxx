@@ -62,7 +62,6 @@ public:
     COMM::IOParams<int>     g_func_option;
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-    COMM::IOParams<int>     group_switch_mode;
     COMM::IOParams<double>  group_switch_rc_sb;
     COMM::IOParams<double>  group_switch_rc_bb;
     COMM::IOParams<double>  group_switch_rc_slope;
@@ -121,7 +120,6 @@ public:
         , g_func_option      (input_par_store, 0,                  "g-func",          "time transformation (g) function mode;  0: standard LogH - sum of all pair potentials;  1: " AR_G_FUNC_METHOD_NAME AR_G_FUNC_AUTO_DESC)
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-        , group_switch_mode  (input_par_store, 0,                  "group-switch",     "tidal-strength group switching:  0:  distance + slowdown perturbation check;  1: candidates with a bound component and a bound outer orbit (hierarchical or crossing) merge only above the tidal-strength boundary R_c; the slowdown rule keeps governing pair formation and plain binaries (BTLogH paper Sec. 4.4)","requires --g-func 1")
         , group_switch_rc_sb (input_par_store, 3.0e-7,             "group-switch-rc-sb",  "tidal-strength boundary R_c of single-binary triples at the reference substep number N_s = 32 (BTLogH paper)")
         , group_switch_rc_bb (input_par_store, 3.0e-6,             "group-switch-rc-bb",  "R_c of binary-binary (and higher-order) candidates at N_s = 32 (production-regime scan; the paper value 1.6e-3 holds in the paper-cap regime)")
         , group_switch_rc_slope(input_par_store, 4.0,              "group-switch-rc-slope", "log-log slope of R_c in N_s: R_c = R_c(32)*(N_s/32)^(-slope); the H4 error does not depend on the substep number while the BTLogH error does, so one scale factor carries the resolution dependence")
@@ -160,7 +158,6 @@ public:
             {g_func_option.key,            required_argument, &h4_flag, 21},
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-            {group_switch_mode.key,        required_argument, &h4_flag, 31},
             {group_switch_rc_sb.key,       required_argument, &h4_flag, 33},
             {group_switch_rc_bb.key,       required_argument, &h4_flag, 34},
             {group_switch_rc_slope.key,    required_argument, &h4_flag, 38},
@@ -266,10 +263,6 @@ public:
                     break;
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-                case 31:
-                    group_switch_mode.value = atoi(optarg);
-                    opt_used += 2;
-                    break;
                 case 33:
                     group_switch_rc_sb.value = atof(optarg);
                     opt_used += 2;
@@ -496,12 +489,8 @@ int main(int argc, char **argv){
     ar_manager.g_func = iop.g_func_option.value;
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-    // tidal-strength gate on the group membership criterion (BTLogH groups only)
-    if (iop.group_switch_mode.value==1 && iop.g_func_option.value!=1) {
-        std::cerr<<"Error: --group-switch 1 requires --g-func 1 (BTLogH): the boundary was measured for BTLogH groups.\n";
-        abort();
-    }
-    manager.group_switch_mode = iop.group_switch_mode.value;
+    // tidal-strength group-membership criterion (unified 2026-12-23, always on; the legacy
+    // distance + slowdown rule is reproduced from the git history, e.g. 4371574)
     manager.group_switch_rc_sb = iop.group_switch_rc_sb.value;
     manager.group_switch_rc_bb = iop.group_switch_rc_bb.value;
     manager.group_switch_rc_slope = iop.group_switch_rc_slope.value;

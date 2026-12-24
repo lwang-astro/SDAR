@@ -84,8 +84,12 @@ Is the system hierarchical (nested binaries)?
 
 One g-func method macro per build (mutual exclusion enforced in `src/AR/g_func.h`).
 `--g-func`: 0 = standard LogH, 1 = the method of this build, 2 = auto switch
-(rejected for btlogh). In the Hermite driver, `--group-switch 1` (btlogh build,
-`--g-func 1`) adds the tidal-strength gate on merges of candidates with a bound component, hierarchical or orbit-crossing (SKILL Hermite
+(rejected for btlogh). In the Hermite driver the tidal-strength membership
+criterion (unified 2026-12-23, always on; BTLogH gate scope with `--g-func 1`,
+the root rule elsewhere) replaces the legacy slowdown rule — the former
+`--group-switch <0|1>` mode option is gone, and the legacy rule needs a
+pre-unification binary (git 4371574; bench tool `--legacy-binary`)
+(SKILL Hermite
 table; `docs/legacy_group_criteria_notes.md`, gate section; open items in
 `docs/h4-group-switch-tidal-criterion-plan.md`). The normblogh / mulall / maxpot / addpot variants were
 removed in the 2026-08-28 simplification (last implementing version: git tag

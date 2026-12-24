@@ -51,13 +51,12 @@ namespace H4{
 #ifdef ADJUST_GROUP_PRINT
         AR::GroupInfoOutput group_info_output; ///> new/end group information output control and file pool
 #endif
-#ifdef AR_G_FUNC
-        // tidal-strength gate on the group membership criterion (groupedCriterion)
-        int group_switch_mode; ///> 0: legacy distance + slowdown rule (default); 1: candidates with a bound side and a bound, non-degenerate outer orbit merge only above the boundary R_c (the gate alone decides them; the slowdown rule keeps governing pair formation and plain binaries; BTLogH groups, g_func 1, only)
+        // tidal-strength group-membership criterion (groupedCriterion); unified 2026-12-23:
+        // the legacy distance + slowdown (kappa) rule and the mode switch are retired
+        // (reproduce the legacy rule from the git history, e.g. 4371574)
         Float group_switch_rc_sb; ///> tidal-strength boundary R_c of single-binary candidates at the reference substep number N_s = 32 (BTLogH paper)
         Float group_switch_rc_bb; ///> tidal-strength boundary R_c of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; the paper value 1.6e-3 holds in the paper-cap regime, see docs/h4-group-switch-tidal-criterion-plan.md)
         Float group_switch_rc_slope; ///> log-log slope of R_c in N_s (groupSwitchRc)
-#endif
 
         HermiteManager(): reinitialize_step_dm_criterion(0.0), reinitialize_step_de_criterion(0.0), n_neighbor_max(300), interaction(), step()
 #ifdef HERMITE_ONLY_CALC_NEIGHBOR_FORCE
@@ -66,9 +65,7 @@ namespace H4{
 #ifdef ADJUST_GROUP_PRINT
                         , group_info_output()
 #endif
-#ifdef AR_G_FUNC
-                        , group_switch_mode(0), group_switch_rc_sb(3.0e-7), group_switch_rc_bb(3.0e-6), group_switch_rc_slope(4.0)
-#endif
+                        , group_switch_rc_sb(3.0e-7), group_switch_rc_bb(3.0e-6), group_switch_rc_slope(4.0)
                         {}
 
         //! check whether parameters values are correct
@@ -80,10 +77,7 @@ namespace H4{
             ASSERT(reinitialize_step_dm_criterion>=0.0);
             ASSERT(reinitialize_step_de_criterion>=0.0);
             ASSERT(n_neighbor_max>0);
-#ifdef AR_G_FUNC
-            ASSERT(group_switch_mode==0||group_switch_mode==1);
             ASSERT(group_switch_rc_sb>0.0 && group_switch_rc_bb>0.0 && group_switch_rc_slope>=0.0);
-#endif
             ASSERT(interaction.checkParams());
             ASSERT(step.checkParams());
 #ifdef HERMITE_ONLY_CALC_NEIGHBOR_FORCE
@@ -102,17 +96,13 @@ namespace H4{
             //<<"r_neighbor_crit : "<<r_neighbor_crit<<std::endl;
             _fout<<"reinitialize_step_dm_criterion : "<<reinitialize_step_dm_criterion<<std::endl
                  <<"reinitialize_step_de_criterion  : "<<reinitialize_step_de_criterion<<std::endl;
-#ifdef AR_G_FUNC
-            _fout<<"group_switch_mode            : "<<group_switch_mode<<std::endl
-                 <<"group_switch_rc_sb           : "<<group_switch_rc_sb<<std::endl
+            _fout<<"group_switch_rc_sb           : "<<group_switch_rc_sb<<std::endl
                  <<"group_switch_rc_bb           : "<<group_switch_rc_bb<<std::endl
                  <<"group_switch_rc_slope        : "<<group_switch_rc_slope<<std::endl;
-#endif
             interaction.print(_fout);
             step.print(_fout);
         }
 
-#ifdef AR_G_FUNC
         //! tidal-strength boundary R_c of a candidate type at a substep number N_s
         /*! R_c = R_c(32) * (N_s/32)^(-group_switch_rc_slope). The substep number per effective
             orbit is N_s = 32/ds_scale, so the production default ds_scale = 1 gives the base
@@ -130,7 +120,7 @@ namespace H4{
             const double slope = static_cast<double>(group_switch_rc_slope);
             return Float(base*std::pow(32.0/std::max(1.0, static_cast<double>(_ns)), slope));
         }
-#endif
+
 
 
         //! print titles of class members using column style
@@ -370,7 +360,7 @@ namespace H4{
 
         //! result of the tidal-strength gate
         enum class GroupSwitchGate {
-            off,    /// out of the gate's scope: the legacy rule decides
+            off,    /// out of the gate's scope: the root rule decides
             merge,  /// in scope: merging is the more accurate representation
             split   /// in scope: merging is vetoed
         };
@@ -378,8 +368,8 @@ namespace H4{
         //! tidal-strength gate at one node of a binary tree
         /*! The tide of each child's own orbit is compared against this node's orbit; the deeper
             structure of a child is not parsed (it is covered by the child's own nodes). Used by
-            the break side: every internal node of a group is checked this way, bottom-up (the
-            root included).
+            the break-side subtree walk (subtreeHoldsOnItsOwn); groupedCriterion evaluates the
+            root's own gate directly from the two side subtrees.
             @param[in] _node: the tree node whose two members form the pair
             \return off / merge / split
          */
@@ -389,33 +379,46 @@ namespace H4{
                              _node.semi, _node.ecc);
         }
 
+        //! break-side subtree check: every node below the root must hold on its own
+        /*! Recursion over the binary tree: each node's own pair is tested by the tidal
+            gate (the tide on each child's own orbit against this node's orbit, via
+            tidalGateNode); the root itself is not included -- groupedCriterion decides
+            it. Returns false when any node is vetoed; the break peels one tree level
+            per adjust, so a veto deep inside dissolves the group one level at a time.
+            The formation side has no counterpart: a candidate's combined tree does not
+            exist before the merge, and the sides' internal nodes are covered by the
+            break check of the groups they already live in.
+            @param[in] _node: a member subtree of the root (not the root itself)
+            \return true: every node of the subtree holds
+         */
+        bool subtreeHoldsOnItsOwn(AR::BinaryTree<Tparticle>& _node) const {
+            if (tidalGateNode(_node) == GroupSwitchGate::split) return false;
+            for (int k=0; k<2; k++)
+                if (_node.isMemberTree(k) && !subtreeHoldsOnItsOwn(*_node.getMemberAsTree(k))) return false;
+            return true;
+        }
+
         //! state of the object _j at the current time (formation side of the membership criterion)
-        /*! mode 1: the corrected state when the object stepped in this block step, otherwise its
-            predicted state; mode 0: the stored state (legacy inputs).
+        /*! the predicted state when the object has stepped within this block step, otherwise its
+            stored state: the criterion is evaluated on one-time states (plan section 3.3).
             @param[in] _j: single index, or group c.m. index (slot + index_offset_group_)
             @param[out] _buf: storage for the predicted copy
             \return pointer to the state
          */
         const H4Ptcl* groupSwitchPartnerState(const int _j, H4Ptcl& _buf) const {
             const bool is_single = (_j<index_offset_group_);
-#if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-            if (manager->group_switch_mode==1) {
-                const Float t = is_single ? particles[_j].time : groups[_j-index_offset_group_].particles.cm.time;
-                if (t<time_) {
-                    // _j is the Hermite-layer index in both cases: single index, or group slot + offset
-                    _buf = pred_[_j];
-                    return &_buf;
-                }
+            const Float t = is_single ? particles[_j].time : groups[_j-index_offset_group_].particles.cm.time;
+            if (t<time_) {
+                // _j is the Hermite-layer index in both cases: single index, or group slot + offset
+                _buf = pred_[_j];
+                return &_buf;
             }
-#else
-            (void)_buf;
-#endif
             return is_single ? &(particles[_j]) : &(groups[_j-index_offset_group_].particles.cm);
         }
 
         //! tidal-strength gate for a pair of objects of the Hermite layer
-        /*! Within its scope the gate alone decides whether a candidate merges -- the slowdown
-            (kappa) rule is not consulted there. The scope: mode 1, BTLogH groups, at least one
+        /*! Within its scope the gate alone decides whether a candidate merges -- no other
+            rule is consulted there. The scope: BTLogH groups (g_func 1), at least one
             side with a bound own orbit and a bound, non-degenerate pair orbit. Each side is
             represented by its own (root) orbit -- a binary-tree node; a single particle has no
             orbit of its own (nullptr), and the deeper levels of a side are not parsed (they
@@ -425,8 +428,8 @@ namespace H4{
             R_c(type, N_s): merged iff min_k R_k > R_c. A penetrating (orbit-crossing) candidate
             is evaluated as well: its R is large by construction, so it merges and BTLogH
             integrates it; only a light perturber (R below R_c) stays split. Outside the scope
-            (two singles, unbound or degenerate pair orbit, LogH groups, mode 0) the gate
-            returns off and the legacy rule decides.
+            (two singles, unbound or degenerate pair orbit, LogH groups) the gate
+            returns off and the root rule decides.
             @param[in] _a,_b: own (root) orbit of each side; nullptr when the side is a single particle
             @param[in] _mass_a,_mass_b: total mass of each side (c.m. mass; the tree root as fallback when it is not positive)
             @param[in] _semi,_ecc: osculating pair orbit
@@ -437,7 +440,7 @@ namespace H4{
                                   const Float _semi, const Float _ecc) const {
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
             // the boundary was measured for BTLogH groups only
-            if (manager->group_switch_mode==1 && ar_manager->g_func==1) {
+            if (ar_manager->g_func==1) {
                 Float mass_a = _mass_a, mass_b = _mass_b;
                 // c.m. mass (zero-mass members after an interrupt do not enter); tree root as fallback
                 if (_a!=nullptr && !(mass_a>0.0)) mass_a = _a->m1+_a->m2;
@@ -475,82 +478,87 @@ namespace H4{
         //! unified group-membership criterion (pure state function, time-even)
         /*! decides whether a configuration belongs in one AR group; used by BOTH
             checkNewGroup (form when true) and the break check (dissolve when false),
-            so form/break are exact inverses by construction. Two branches, chosen by the
-            candidate itself (never by the calling side):
-              legacy branch (gate out of scope): grouped = (d < r_crit) && (apo <= r_crit || kappa_org >= 1.0e-2)
-            tight-bound configurations (apo <= r_crit) stay grouped regardless of
-            perturbation; wide ones require the slowdown estimate to hold. The kappa_org
-            estimate lives here, not at the call sites, so both sides necessarily use one
-            recipe in the group-c.m. convention (specific external acc/pot, mass-ratio-scaled
-            kappa_ref); formation passes the two-particle mass-weighted average of the
-            external field, break passes the group c.m. fields (residual difference O(d/L)).
-            With both sides described the tidal gate takes over within its scope (the gate
-            result is precomputed by the caller: _gate; the break side evaluates the root node
-            via tidalGateNode, the formation side via tidalGate): mode 1, BTLogH groups, at
-            least one side with a bound own orbit and a bound, non-degenerate pair orbit --
-            there the gate alone decides and the kappa rule is not consulted. The gate is
-            inert in mode 0.
+            so form/break are exact inverses by construction. One entry point, two tests,
+            chosen by the candidate itself (never by the calling side), both a
+            dimensionless tide-to-binding ratio against R_c(type, N_s):
+              1. tidal gate (evaluated HERE from the sides' own orbits): the tide of each
+                 side's own orbit against THIS pair orbit,
+                 R_k = (M_other/M_k)(r_apo,k/r_peri,o)^3, merged iff min_k R_k > R_c --
+                 a strongly perturbed hierarchy must stay one group. Scope: BTLogH groups
+                 (g_func 1) with at least one side with a bound own orbit and a bound,
+                 non-degenerate pair orbit; out of scope (two singles, unbound or
+                 degenerate pair orbit, LogH groups) the gate is inert and test 2 applies.
+              2. root rule: grouped = (d < r_crit) && (apo <= r_crit || R_env < R_c(S-B)),
+                 R_env = pert_out d^3/(m1+m2): the environment's tide on the pair (plan
+                 section 3.5, unified 2026-12-23; one rule for bound and unbound pairs
+                 alike: R_env is the tide/binding ratio of the relative orbit, which the
+                 pair's total mass sets, so no own orbit is needed; the retired slowdown
+                 ratio kappa_org >= 1e-2 was mass-scale dependent --
+                 R_env <= 1e-4 m1 m2/(m1+m2) -- R_env is not). Tight configurations
+                 (apo <= r_crit) stay grouped regardless of the environment; wide ones
+                 merge only when the environment is quiet, otherwise the pair waits for
+                 the perturber's S-B/B-B approach (the normal cascade).
+            The environment estimate lives here, not at the call sites, so both sides
+            necessarily use one recipe in the group-c.m. convention (specific external
+            acc/pot; formation passes the two-particle mass-weighted average of the
+            external field, break passes the group c.m. fields, residual difference
+            O(d/L)). The internal nodes of an EXISTING group are additionally checked by
+            the break-side subtree walk (subtreeHoldsOnItsOwn) -- see its doc.
             @param[in] _dr: current separation
             @param[in] _semi,_ecc: pair orbit elements (hyperbolic: _semi < 0)
             @param[in] _r_crit: distance criterion (max of member group radii)
             @param[in] _m1,_m2: pair member masses
             @param[in] _acc_cm[3]: c.m. external acceleration (specific)
             @param[in] _pot_cm: c.m. external potential (specific)
-            @param[in] _kappa_enable: false skips the kappa test (grouped if d < r_crit)
-            @param[out] _kappa_org: estimate for logging (-1 when the kappa branch was not reached)
-            @param[in] _gate: precomputed tidal-gate decision (off: not in scope, the legacy rule applies)
+            @param[in] _sub_a,_sub_b: own (root) orbit of each side for the gate; nullptr
+            when the side is a single particle (no orbit of its own)
+            @param[in] _test_enable: false skips the environment test (grouped if d < r_crit;
+            the first adjust after a transition)
+            @param[out] _r_env: environment tide in the gate's normalization for logging
+            (-1 when the root branch was not reached)
          */
         bool groupedCriterion(const Float _dr, const Float _semi, const Float _ecc, const Float _r_crit,
                               const Float _m1, const Float _m2, const Float* _acc_cm, const Float _pot_cm,
-                              const bool _kappa_enable = true, Float* _kappa_org = nullptr,
-                              const GroupSwitchGate _gate = GroupSwitchGate::off) const {
-            if (_kappa_org) *_kappa_org = Float(-1.0);
+                              const AR::BinaryTree<Tparticle>* _sub_a, const AR::BinaryTree<Tparticle>* _sub_b,
+                              const bool _test_enable = true, Float* _r_env = nullptr) const {
+            if (_r_env) *_r_env = Float(-1.0);
             if (_dr > _r_crit) return false;
-            // the tidal gate alone decides within its scope; everything else follows the legacy rule
-            if (_gate != GroupSwitchGate::off) return (_gate == GroupSwitchGate::merge);
+            // the tidal gate alone decides within its scope (the sides' own orbits
+            // against this pair orbit; a single side has no orbit of its own)
+            const GroupSwitchGate gate = tidalGate(_sub_a, _m1, _sub_b, _m2, _semi, _ecc);
+            if (gate != GroupSwitchGate::off) return (gate == GroupSwitchGate::merge);
             const Float apo = (_semi > 0.0) ? _semi*(1.0+_ecc) : NUMERIC_FLOAT_MAX;
-            bool grouped;
-            if (apo <= _r_crit || !_kappa_enable) grouped = true;
-            else {
-                AR::SlowDown sd;
-#ifdef AR_SLOWDOWN_MASSRATIO
-                const Float mass_ratio = ar_manager->slowdown_mass_ref/(_m1+_m2);
-                sd.initialSlowDownReference(mass_ratio*ar_manager->slowdown_pert_ratio_ref, ar_manager->slowdown_timescale_max);
-#else
-                sd.initialSlowDownReference(ar_manager->slowdown_pert_ratio_ref, ar_manager->slowdown_timescale_max);
-#endif
-                sd.pert_in  = COMM::Binary::calcPertFromMR(_dr, _m1, _m2);
-                if (_pot_cm == 0.0) grouped = true; // no usable c.m. field, use the pairwise perturbation as a fallback
-                else {
-                    sd.pert_out = COMM::Binary::calcPertFromForcePot(ar_manager->interaction.gravitational_constant, _acc_cm, _pot_cm);
-                    sd.calcSlowDownFactor();
-                    const Float kappa_org = sd.getSlowDownFactorOrigin();
-                    if (_kappa_org) *_kappa_org = kappa_org;
-                    grouped = (kappa_org >= 1.0e-2);
-                }
-            }
-            return grouped;
+            // tight pair, or the first adjust after a transition: keep it grouped
+            if (apo <= _r_crit || !_test_enable) return true;
+            // no usable c.m. field: keep the pair together (the distance rule decides the rest)
+            if (_pot_cm == 0.0) return true;
+            // root rule: one environment test for bound and unbound (penetrating) pairs alike
+            const Float pert_out = COMM::Binary::calcPertFromForcePot(ar_manager->interaction.gravitational_constant, _acc_cm, _pot_cm);
+            const Float r_env = pert_out*_dr*_dr*_dr/(_m1+_m2);
+            if (_r_env) *_r_env = r_env;
+            return (r_env < manager->groupSwitchRc(0, Float(32.0)/ar_manager->ds_scale));
         }
 
         //! membership decision for a candidate pair on the formation side
-        /*! Same arithmetic as the inline formation code (mode 0 bitwise identical); mode 1
-            evaluates the pair on one-time states (groupSwitchPartnerState).
+        /*! Input adapter for groupedCriterion: synthesizes the pair orbit, the c.m.-convention
+            external field and the gate's side orbits from two scattered Hermite-layer
+            objects, with the partner on its one-time state (groupSwitchPartnerState).
             @param[in] _i: single index or group c.m. index (slot + index_offset_group_), corrected in this step
             @param[in] _j: partner index (single index or group c.m. index)
             @param[in] _pi: state of _i
             @param[in] _pj: stored state of the partner (mass, force and potential source)
             @param[in] _r_crit: distance criterion
-            @param[out] _kappa_org: slowdown estimate for logging (-1 when the kappa branch was not reached)
+            @param[out] _r_env: environment tide in the gate's normalization for logging (-1 when the root branch was not reached)
             \return true: group them
          */
         bool groupSwitchFormCriterion(const int _i, const int _j, const H4Ptcl& _pi, const H4Ptcl* _pj,
-                                      const Float _r_crit, Float* _kappa_org) const {
+                                      const Float _r_crit, Float* _r_env) const {
             H4Ptcl buf;
             const H4Ptcl* pj_eval = groupSwitchPartnerState(_j, buf);
             Float semi_ij, ecc_ij, dr_ij, drdv_ij;
             AR::BinaryTree<H4Ptcl>::particleToSemiEcc(semi_ij, ecc_ij, dr_ij, drdv_ij, _pi, *pj_eval, ar_manager->interaction.gravitational_constant);
             // c.m.-convention external field (specific; mutual terms cancel
-            // in acc and are removed from pot) so the kappa estimate inside
+            // in acc and are removed from pot) so the environment estimate inside
             // groupedCriterion matches the break-side group c.m. fields
             const Float mcm_ij = _pi.mass + _pj->mass;
             Float acc_cm[3] = {(_pi.mass*_pi.acc0[0] + _pj->mass*_pj->acc0[0])/mcm_ij,
@@ -558,18 +566,13 @@ namespace H4{
                                (_pi.mass*_pi.acc0[2] + _pj->mass*_pj->acc0[2])/mcm_ij};
             const Float pot_cm = (_pi.mass*_pi.pot + _pj->mass*_pj->pot
                                   + 2.0*ar_manager->interaction.gravitational_constant*_pi.mass*_pj->mass/dr_ij)/mcm_ij;
-            // the side orbits are read by the tidal gate only (mode 1); a single particle has none
+            // the side orbits are the gate's sides; a single particle has none
             const AR::BinaryTree<Tparticle>* sub_i = nullptr;
             const AR::BinaryTree<Tparticle>* sub_j = nullptr;
-#if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-            if (manager->group_switch_mode==1) {
-                if (_i>=index_offset_group_) sub_i = &(groups[_i-index_offset_group_].info.getBinaryTreeRoot());
-                if (_j>=index_offset_group_) sub_j = &(groups[_j-index_offset_group_].info.getBinaryTreeRoot());
-            }
-#endif
-            const GroupSwitchGate gate = tidalGate(sub_i, _pi.mass, sub_j, _pj->mass, semi_ij, ecc_ij);
+            if (_i>=index_offset_group_) sub_i = &(groups[_i-index_offset_group_].info.getBinaryTreeRoot());
+            if (_j>=index_offset_group_) sub_j = &(groups[_j-index_offset_group_].info.getBinaryTreeRoot());
             return groupedCriterion(dr_ij, semi_ij, ecc_ij, _r_crit, _pi.mass, _pj->mass, acc_cm, pot_cm,
-                                    true, _kappa_org, gate);
+                                    sub_i, sub_j, true, _r_env);
         }
 
         // time 
@@ -2124,11 +2127,13 @@ namespace H4{
 
         //! Check break condition
         /*! Check whether it is necessary to break the chain \n
-          1. Inner distance criterion, for outmost pair: \n
-             If  \f$r>\f$r_break_crit, and ecca\f$>0.0\f$, break. Also predict next step r to ensure break early enough. \n
-          2. Perturbation criterion for closed orbit:  \n
-             For two body case, if slowdown factor \f$>1.0\f$ break. \n
-             For few-body, if no inner AR slowdown, break when inner kappa is large.  \n
+          1. Distance criterion of the root pair: break iff r > r_break_crit. \n
+          2. Membership criterion (unified, 2026-12-23): the same state function as the \n
+             formation side -- the tidal gate decides its scope, otherwise the root rule \n
+             R_env = pert_out r^3/(m1+m2) < R_c(S-B) -- so break is the exact inverse of \n
+             formation; every node below the root must also hold on its own (the gate, \n
+             checked recursively, subtreeHoldsOnItsOwn). The start flag exempts the \n
+             environment test at the first adjust after a transition. \n
              
           @param[out] _break_group_index_with_offset: group index list to break with an offset of $index_offset_group_
           @param[out] _n_break: number of groups need to break
@@ -2174,55 +2179,43 @@ namespace H4{
                 if (merge_mask[k]) continue;
                 auto& groupk = groups[k];
 
-                const int n_member = groupk.particles.getSize();
-
                 // generate binary tree
                 groupk.info.generateBinaryTree(groupk.particles,ar_manager->interaction.gravitational_constant);
                 
                 auto& bin_root = groupk.info.getBinaryTreeRoot();
 
                 // unified membership criterion (pure state function, time-even):
-                // dissolve iff groupedCriterion is false; the kappa estimate inside
+                // dissolve iff groupedCriterion is false; the environment estimate inside
                 // uses the same recipe and c.m. convention as formation.
-                // mode 1 applies the kappa test at all member counts (the legacy break side
-                // tests it for two-member groups only; gate-scoped roots are decided by the
-                // tidal gate alone inside groupedCriterion) and checks the tidal gate at every
-                // internal node of the tree, bottom-up; the start flag exempts the kappa test
-                // at the first adjust
-#if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-                const bool kappa_enable = (!_start_flag) && (manager->group_switch_mode==1 || n_member==2);
-#else
-                const bool kappa_enable = (n_member==2 && !_start_flag);
-#endif
-                Float kappa_org_arg;
+                // The strength test applies at all member counts (gate-scoped roots are decided
+                // by the tidal gate alone inside groupedCriterion) and every node below the
+                // root is checked recursively; the start flag exempts the strength test at
+                // the first adjust
+                const bool test_enable = (!_start_flag);
+                Float r_env_arg;
                 // no input adapter here (contrast groupSwitchFormCriterion on the formation side):
                 // the group already stores exactly what the core criterion consumes -- the root node
-                // keeps the pair orbit and member masses, the group c.m. keeps the external field;
-                // the formation side must synthesize the same inputs from two scattered objects.
-                // The root's own gate is the two branches against the root orbit (tidalGateNode);
-                // the inner nodes are checked below
-                const GroupSwitchGate root_gate = tidalGateNode(bin_root);
+                // keeps the pair orbit and member masses, the group c.m. keeps the external field,
+                // and the root's two member subtrees are the gate's sides; the formation side must
+                // synthesize the same inputs from two scattered objects
                 bool break_now = !groupedCriterion(bin_root.r, bin_root.semi, bin_root.ecc, groupk.info.r_break_crit,
                                       bin_root.m1, bin_root.m2,
                                       groupk.particles.cm.acc0, groupk.particles.cm.pot,
-                                      kappa_enable, &kappa_org_arg, root_gate);
-#if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-                // (mode 1) every internal node must also hold on its own: the tide on each
-                // child's own orbit against its parent's orbit, checked node by node
-                // (the root itself is covered by the criterion above)
-                if (!break_now && manager->group_switch_mode==1) {
-                    auto& tree = groupk.info.binarytree;
-                    for (int n=0; n<tree.getSize() && !break_now; n++) {
-                        if (&tree[n] == &bin_root) continue;
-                        if (tidalGateNode(tree[n]) == GroupSwitchGate::split) break_now = true;
-                    }
+                                      bin_root.isMemberTree(0) ? bin_root.getMemberAsTree(0) : nullptr,
+                                      bin_root.isMemberTree(1) ? bin_root.getMemberAsTree(1) : nullptr,
+                                      test_enable, &r_env_arg);
+                // every node below the root must also hold on its own: the tide on each
+                // child's own orbit against its parent's orbit, checked recursively over
+                // the tree (the root itself is covered by the criterion above)
+                if (!break_now) {
+                    for (int k=0; k<2 && !break_now; k++)
+                        if (bin_root.isMemberTree(k)) break_now = !subtreeHoldsOnItsOwn(*bin_root.getMemberAsTree(k));
                 }
-#endif
                 if (break_now) {
 #ifdef ADJUST_GROUP_DEBUG
-                    std::cerr<<"Break group (unified): time: "<<getTime()<<" i_group: "<<k<<" N_member: "<<n_member
+                    std::cerr<<"Break group (unified): time: "<<getTime()<<" i_group: "<<k<<" N_member: "<<groupk.particles.getSize()
                              <<" separation: "<<bin_root.r<<" semi: "<<bin_root.semi<<" ecc: "<<bin_root.ecc
-                             <<" kappa_org: "<<kappa_org_arg
+                             <<" R_env: "<<r_env_arg
                              <<" r_crit: "<<groupk.info.r_break_crit<<std::endl;
 #endif
                     _break_group_index_with_offset[_n_break++] = k + index_offset_group_;
@@ -2330,21 +2323,21 @@ namespace H4{
                     //}
 
                     // no direction gate: membership is a state function (drdv is velocity-odd)
-                    Float kappa_org;
-                    if (!groupSwitchFormCriterion(i, j, pi, pj, r_crit, &kappa_org)) continue;
+                    Float r_env;
+                    if (!groupSwitchFormCriterion(i, j, pi, pj, r_crit, &r_env)) continue;
 
 #ifdef ADJUST_GROUP_DEBUG
                     if (j<index_offset_group_) {
                         std::cerr<<"Find new group: time: "<<getTime()
                                  <<" index: "<<i<<" "<<j
                                  <<" dr: "<<sqrt(dr2)
-                                 <<" kappa_org: "<<kappa_org<<"\n";
+                                 <<" R_env: "<<r_env<<"\n";
                     }
                     else {
                         auto& bin_root = groups[j-index_offset_group_].info.getBinaryTreeRoot();
                         std::cerr<<"Find new group: time: "<<getTime()
                                  <<" dr: "<<sqrt(dr2)
-                                 <<" kappa_org: "<<kappa_org<<"\n"
+                                 <<" R_env: "<<r_env<<"\n"
                                  <<"       index         slowdown          apo \n"
                                  <<"i1 "
                                  <<std::setw(8)<<i
@@ -2418,14 +2411,14 @@ namespace H4{
                         //if (kappa_org_i*kappa_org_j>1.0) continue;
                     }
                     // no direction gate: membership is a state function (drdv is velocity-odd)
-                    Float kappa_org;
-                    if (!groupSwitchFormCriterion(i, j, pi, pj, r_crit, &kappa_org)) continue;
+                    Float r_env;
+                    if (!groupSwitchFormCriterion(i, j, pi, pj, r_crit, &r_env)) continue;
 
 #ifdef ADJUST_GROUP_DEBUG
                     auto& bini = groupi.info.getBinaryTreeRoot();
                     std::cerr<<"Find new group: time: "<<getTime()
                              <<" dr: "<<sqrt(dr2)
-                             <<" kappa_org: "<<kappa_org
+                             <<" R_env: "<<r_env
                              <<"\n       index        slowdown         apo  \n"
                              <<"i1 "
                              <<std::setw(8)<<i

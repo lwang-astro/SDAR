@@ -1,10 +1,11 @@
-# Legacy group form/break criteria (legacy scheme removed 2026-10-01; the live tidal gate is documented in the last section — reference note)
+# Legacy group form/break criteria (legacy scheme removed 2026-10-01; the live unified
+criterion is documented in the last section — reference note)
 
 The Hermite-layer group adjust (`HermiteIntegrator::adjustGroups` / `checkNewGroup`)
 used a set of velocity-direction-gated criteria before the unified state-function
 criterion (`groupedCriterion`) replaced them. This note preserves the legacy scheme
 for reference (e.g. when comparing old runs or revisiting design decisions), and
-documents the optional tidal gate added on top of `groupedCriterion` (last section).
+documents the live unified criterion that replaced them (last section).
 
 ## Formation (checkNewGroup)
 
@@ -82,14 +83,18 @@ a targeted flyby IC (wide-apo e=0.9 binary + m=20 perturber) exercises the
 now-live binary kappa break (d << r_crit, kappa_org ~ 4e-3 < 1e-2) with bounded
 energy drift (max |dE/E| ~ 1e-3, one form/break pair per inner orbit).
 
-## Optional tidal gate on the state function (2026-12-17; boundary and scope simplified 2026-12-21)
+## Tidal gate and unified root rule on the state function (2026-12-17; boundary and scope simplified 2026-12-21; unified 2026-12-23)
 
-Mechanism of option `--group-switch 1` of the standalone Hermite driver
-(BTLogH build only: it requires `--g-func 1`; not wired into PeTar). The
-parameters live in `HermiteManager` (`group_switch_mode`,
-`group_switch_rc_sb`, `group_switch_rc_bb`, `group_switch_rc_slope`) under
-`AR_G_FUNC`: they appear in the startup summary and in no binary dump or
-output column. The measurement history and the open questions are in the
+Mechanism of the group-membership criterion of the standalone Hermite driver
+(BTLogH gate scope: `--g-func 1`; not wired into PeTar). Unified 2026-12-23: the
+criterion is always on, the `--group-switch` mode option and the slowdown
+(kappa) ratio are retired — the legacy distance + slowdown rule of the sections
+above is reproduced from the git history (e.g. commit 4371574, build with the
+flags of the binary-scenario-map; the bench tool takes it as `--legacy-binary`).
+The parameters live in `HermiteManager` (`group_switch_rc_sb`,
+`group_switch_rc_bb`, `group_switch_rc_slope`): they appear in the startup
+summary and in no binary dump or output column. The measurement history and
+the open questions are in the
 [h4-group-switch plan](h4-group-switch-tidal-criterion-plan.md).
 
 Within its scope the gate is the condition for candidates with a bound
@@ -111,11 +116,11 @@ of stacking, 2026-12-21):
    through the tree; the e-auto-adjusted step covers deep pericenters), and
    only a light perturber (R below the boundary) stays split. Any other
    candidate (two singles, unbound or degenerate outer orbit) follows the
-   legacy rule unchanged — the gate only vetoes merges. (The `K_enc`
+   root rule (below) — the gate only vetoes merges. (The `K_enc`
    hierarchical precondition of the first version, `r_peri,o > K_enc
    r_apo,out,max` with `--group-switch-kenc`, was removed on 2026-12-21.)
-   Within this scope the gate alone decides the candidate; the slowdown
-   (kappa) rule is not consulted.
+   Within this scope the gate alone decides the candidate; no other rule is
+   consulted.
 2. **Tidal strength against the boundary.** On the own (root) orbit of each
    bound side k, `R_k = (M_other/M_k) (r_apo,own,k / r_peri,o)^3` (BTLogH
    paper Eq. 37), `R_min = min_k R_k`. Types: single–binary (the bound side is
@@ -174,28 +179,50 @@ of stacking, 2026-12-21):
    total energy error at equal times; isolated long blocks (`dt_max` = 8
    P_out) give merged 1e-6 … 6e-6 at the default `-e` 1e-10 against split
    4e-5 … 7e-3 for `e_in` = 0.9 (3.3e-7 for `e_in` = 0). The entries are
-   therefore valid only for the paper-cap regime; mode 0 is the default; the
-   recalibration of the remaining boundary in the production regime is an
-   open item of the plan (with the paper boundary the same N = 500 window
-   gives max |dE/E0| 1.0e-6 … 1.9e-5 in 6 of 7 seeds).
-3. **Consequences in mode 1.** (i) A candidate below the boundary is not
-   formed, and an existing group whose root orbit is below the boundary is
-   dissolved at the next adjust: outside the gate's scope the break side
-   applies the kappa test at all member counts (legacy: kappa test for
-   two-member groups only); gate-scoped roots follow the gate alone, and the
-   gate is additionally checked at every internal node of the tree, bottom-up
-   (`tidalGateNode`) — a failing level breaks the group one tree level per
-   adjust (the surviving branch stays a group, the per-level cascade).
+   therefore valid only for the paper-cap regime; the recalibration of the
+   boundary in the production regime is an open item of the plan (with the
+   paper boundary the same N = 500 window gives max |dE/E0| 1.0e-6 … 1.9e-5
+   in 6 of 7 seeds).
+3. **Consequences of the criterion.** (i) A candidate below the gate
+   boundary is not formed, and an existing group whose root orbit is below
+   the boundary is dissolved at the next adjust: outside the gate's scope
+   the break side applies the strength test at all member counts; the gate
+   is additionally checked at every internal node of the tree, recursively
+   below the root (`subtreeHoldsOnItsOwn` via `tidalGateNode`) — a failing
+   level breaks the group one tree level per adjust (the surviving branch
+   stays a group, the per-level cascade).
    (ii) A formation candidate is evaluated on one-time states
-   (`groupSwitchPartnerState`: corrected state of the object that stepped in
-   the block, predicted state of the partner) instead of the stored states.
+   (`groupSwitchPartnerState`: predicted state of a partner that stepped in
+   the block) instead of the stored states.
    (iii) No diagnostic or test options: the decision trace (`GS:` lines),
    the transition audit (`GSA:` lines) and the force merge/split override
    (`--group-switch-r2`) of the first version were removed on 2026-12-21 —
    `HermiteIntegrator` carries no diagnostic state. The matched controls of
-   the tests are the boundary options themselves: `--group-switch 1
-   --group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30` keeps every gated
-   candidate apart and the boundary `1e-30` merges every gated candidate
-   (bitwise identical to the former `--group-switch-r2 2` and `1` on the
-   N = 500 seed-6 window).
+   the tests are the boundary options themselves: `--group-switch-rc-sb 1e30
+   --group-switch-rc-bb 1e30` keeps every gated candidate apart and the
+   boundary `1e-30` merges every gated candidate (the controls force the
+   gate branch only since the 2026-12-23 unification: the root rule compares
+   in the opposite direction and shares the boundary).
+4. **The root rule (out of the gate's scope; unified 2026-12-23).** The
+   candidate pair is tested against the environment, not against a
+   hierarchy: `R_env = pert_out d^3/(m1+m2)`, with `pert_out` the tide
+   density of the group-c.m. external field
+   (`COMM::Binary::calcPertFromForcePot` on the specific acc/pot) and d
+   the current separation; merged iff `R_env < R_c(S-B, N_s)` (the
+   single-binary boundary and the same N_s scale factor as the gate). One
+   rule for bound and unbound (penetrating) pairs alike: R_env is the
+   tide/binding ratio of the relative orbit, which the pair's total mass
+   sets — no own orbit is needed (the retired slowdown ratio
+   `kappa_org >= 1e-2` was the mass-scale-dependent equivalent,
+   `R_env <= 1e-4 m1 m2/(m1+m2)`: 1e-7 at N = 500 equal masses, 5e-5 at
+   unit masses). Tight pairs (apo <= r_crit; hyperbolic: apo = infinity)
+   are the distance rule's; an empty environment (`pot_cm` = 0, or
+   `acc_cm` = 0 for an isolated pair) merges. Formation and break use the
+   same predicate (exact inverses); the break-side strength test is
+   skipped at the first adjust after a transition (the start flag).
+   Retained limitation: the decision is discontinuous at e = 1 for a
+   penetrating candidate with a bound side — bound crossing orbit: the
+   gate decides (a light perturber stays split); hyperbolic pair orbit:
+   the gate is out of scope and the root rule merges the encounter (empty
+   environment); pinned in the unit tests.
 
