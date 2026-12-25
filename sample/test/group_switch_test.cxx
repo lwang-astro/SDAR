@@ -68,15 +68,17 @@ struct H4System {
     }
 
     //! build the system: particles, group radius, initial groups (flat member list with offsets)
-    /*! ns: substeps per orbit. slowdown_timescale_max: cap of the slowdown timescale; it must be set before the groups are built (they take their slowdown state here). */
+    /*! ns: substeps per orbit. slowdown_timescale_max: cap of the slowdown timescale; it must be set before the groups are built (they take their slowdown state here).
+        dt_min: minimum Hermite step (the membership tests use the coarse 0.25; the resolve condition
+        reads predicted states, so its tests need a step small enough for the prediction to be faithful). */
     void init(const std::vector<Particle>& ptcl, const Float r_group,
               const std::vector<int>& members, const std::vector<int>& offsets,
               const Float ns, const int g_func,
-              const Float slowdown_timescale_max=1.0e10) {
+              const Float slowdown_timescale_max=1.0e10, const Float dt_min=0.25) {
         const int n = ptcl.size();
         manager.step.eta_4th = 0.1;
         manager.step.eta_2nd = 0.001;
-        manager.step.setDtRange(0.25, 38);
+        manager.step.setDtRange(dt_min, 38);
         manager.interaction.eps_sq = 0.0;
         manager.interaction.gravitational_constant = 1.0;
         ar_manager.interaction.eps_sq = 0.0;
@@ -339,7 +341,7 @@ int main() {
             H4System sys;
             std::vector<int> members = {0,1,2}, offsets = {0,3};
             sys.init(p_pen, 0.05, members, offsets, 32, 1);
-            sys.manager.group_switch_rc_sb = 1.0;
+            sys.manager.group_switch_tide_sb = 1.0;
             sys.adjust(true);
             CHECK(same(sys.sizes(), std::vector<int>{2}), "S3 crossing with R_c above its R: the gate vetoes the merge, the triple splits");
         }
@@ -604,23 +606,23 @@ int main() {
         H4System sys;
         const Float tol = 1.0e-6;
         Float rc;
-        rc = sys.manager.groupSwitchRc(0, 32);    CHECK(closeTo(rc, 3.0e-7, tol), "S10 single-binary base at N_s 32 (paper)");
-        rc = sys.manager.groupSwitchRc(0, 64);    CHECK(closeTo(rc, 1.875e-8, tol), "S10 single-binary at 64: R_c scales by (32/64)^4");
-        rc = sys.manager.groupSwitchRc(0, 128);   CHECK(closeTo(rc, 1.171875e-9, tol), "S10 single-binary at 128: R_c scales by (32/128)^4");
-        rc = sys.manager.groupSwitchRc(0, 16);    CHECK(closeTo(rc, 4.8e-6, tol), "S10 single-binary at 16: coarser steps raise R_c");
-        rc = sys.manager.groupSwitchRc(0, 48);    CHECK(closeTo(rc, 5.9259e-8, 1.0e-3), "S10 single-binary at 48: continuous in N_s");
-        rc = sys.manager.groupSwitchRc(1, 32);    CHECK(closeTo(rc, 3.0e-6, tol), "S10 binary-binary base at N_s 32 (production scan)");
-        rc = sys.manager.groupSwitchRc(1, 64);    CHECK(closeTo(rc, 1.875e-7, tol), "S10 binary-binary at 64: R_c scales by (32/64)^4");
-        rc = sys.manager.groupSwitchRc(1, 128);   CHECK(closeTo(rc, 1.171875e-8, tol), "S10 binary-binary at 128: R_c scales by (32/128)^4");
-        rc = sys.manager.groupSwitchRc(1, 16);    CHECK(closeTo(rc, 4.8e-5, tol), "S10 binary-binary at 16: coarser steps raise R_c");
-        rc = sys.manager.groupSwitchRc(1, 96);    CHECK(closeTo(rc, 3.7037e-8, 1.0e-3), "S10 binary-binary at 96: continuous in N_s");
-        rc = sys.manager.groupSwitchRc(2, 32);    CHECK(closeTo(rc, 3.0e-6, tol), "S10 higher-order uses the binary-binary boundary");
-        CHECK(closeTo(sys.manager.groupSwitchRc(1, Float(32.0)), 3.0e-6, tol), "S10 at the production N_s (ds_scale 1) the boundary is exactly the base");
+        rc = sys.manager.groupSwitchTide(0, 32);    CHECK(closeTo(rc, 3.0e-7, tol), "S10 single-binary base at N_s 32 (paper)");
+        rc = sys.manager.groupSwitchTide(0, 64);    CHECK(closeTo(rc, 1.875e-8, tol), "S10 single-binary at 64: R_c scales by (32/64)^4");
+        rc = sys.manager.groupSwitchTide(0, 128);   CHECK(closeTo(rc, 1.171875e-9, tol), "S10 single-binary at 128: R_c scales by (32/128)^4");
+        rc = sys.manager.groupSwitchTide(0, 16);    CHECK(closeTo(rc, 4.8e-6, tol), "S10 single-binary at 16: coarser steps raise R_c");
+        rc = sys.manager.groupSwitchTide(0, 48);    CHECK(closeTo(rc, 5.9259e-8, 1.0e-3), "S10 single-binary at 48: continuous in N_s");
+        rc = sys.manager.groupSwitchTide(1, 32);    CHECK(closeTo(rc, 3.0e-6, tol), "S10 binary-binary base at N_s 32 (production scan)");
+        rc = sys.manager.groupSwitchTide(1, 64);    CHECK(closeTo(rc, 1.875e-7, tol), "S10 binary-binary at 64: R_c scales by (32/64)^4");
+        rc = sys.manager.groupSwitchTide(1, 128);   CHECK(closeTo(rc, 1.171875e-8, tol), "S10 binary-binary at 128: R_c scales by (32/128)^4");
+        rc = sys.manager.groupSwitchTide(1, 16);    CHECK(closeTo(rc, 4.8e-5, tol), "S10 binary-binary at 16: coarser steps raise R_c");
+        rc = sys.manager.groupSwitchTide(1, 96);    CHECK(closeTo(rc, 3.7037e-8, 1.0e-3), "S10 binary-binary at 96: continuous in N_s");
+        rc = sys.manager.groupSwitchTide(2, 32);    CHECK(closeTo(rc, 3.0e-6, tol), "S10 higher-order uses the binary-binary boundary");
+        CHECK(closeTo(sys.manager.groupSwitchTide(1, Float(32.0)), 3.0e-6, tol), "S10 at the production N_s (ds_scale 1) the boundary is exactly the base");
         // a zero slope removes the resolution dependence
-        sys.manager.group_switch_rc_slope = 0.0;
-        CHECK(closeTo(sys.manager.groupSwitchRc(1, 128), 3.0e-6, tol), "S10 slope 0: binary-binary resolution independent");
-        CHECK(closeTo(sys.manager.groupSwitchRc(0, 128), 3.0e-7, tol), "S10 slope 0: single-binary resolution independent");
-        sys.manager.group_switch_rc_slope = 4.0;
+        sys.manager.group_switch_tide_slope = 0.0;
+        CHECK(closeTo(sys.manager.groupSwitchTide(1, 128), 3.0e-6, tol), "S10 slope 0: binary-binary resolution independent");
+        CHECK(closeTo(sys.manager.groupSwitchTide(0, 128), 3.0e-7, tol), "S10 slope 0: single-binary resolution independent");
+        sys.manager.group_switch_tide_slope = 4.0;
     }
 
     // ---------- S12: round-off floor of the AR step controller ----------
@@ -725,6 +727,84 @@ int main() {
             std::vector<Particle> p = makeTriple(0.5, 0.5, a_in, e_in, 1.0, 0.04, 0.0, COMM::PI);
             sys.init(p, 0.05, std::vector<int>{0,1,2}, std::vector<int>{0,3}, 32, 1);
             CHECK(sys.h4.groups[0].calcEnergyRoundoffFloor()<1.0e-13, "S12 wide hierarchy: floor < 1e-13");
+        }
+    }
+
+    // ---------- S13: the resolve condition -- the strongest tide on the group's orbit (plan item 12, attempt 2) ----------
+    {
+        // a binary group (0.5, 0.5; a_in, e_in: apo 1.9e-3), r_group rg, and one perturber on the x axis
+        // at d. Its tide at apo is (m_p/1)(1.9e-3/d)^3: m_p = 0.5 at 0.017 -> 7.0e-4 (2.3e3 x R_c = 3e-7),
+        // 1e-3 -> 1.4e-6 (4.7 x), 1e-5 -> 1.4e-8 (0.05 x). The flag is read once the group has
+        // stepped -- each block step applies predictAll -> checkGroupResolve -> forces
+        const Float rg = 0.01;
+        auto makeSystem = [&](const Float m_p, const Float d) {
+            std::vector<Particle> p;
+            COMM::Binary bin;
+            setOrbit(bin, 0.5, 0.5, a_in, e_in);
+            Particle q1, q2, pert;
+            COMM::Binary::orbitToParticle(q1, q2, bin, 0.0, 1.0);   // pericenter
+            pert.mass = m_p;
+            pert.pos[0] = d;
+            p.push_back(q1); p.push_back(q2); p.push_back(pert);
+            return p;
+        };
+        const std::vector<int> m2 = {0,1}, o2 = {0,2};
+        // block steps of the driver loop (without group adjustments) until the group has stepped
+        // once -- the condition is evaluated when the group is active, and until then the perturber
+        // has barely moved. The check itself is private, so it is reached through the step, which
+        // also exercises the wiring.
+        auto resolvedOnceStepped = [&](const std::vector<Particle>& p, const Float r_group, const Float ns,
+                                       const std::vector<int>& members, const std::vector<int>& offsets, const int igroup) {
+            H4System sys;
+            sys.init(p, r_group, members, offsets, ns, 1, 1.0e10, 1.0e-6);
+            const Float t0 = sys.h4.groups[igroup].particles.cm.time;
+            for (int s=0; s<200 && !(sys.h4.groups[igroup].particles.cm.time>t0); s++) {
+                sys.h4.sortDtAndSelectActParticle();
+                sys.h4.integrateSingleOneStepAct();
+            }
+            CHECK(sys.h4.groups[igroup].particles.cm.time>t0, "S13 harness: the group stepped within 200 block steps");
+            return sys.h4.groups[igroup].perturber.need_resolve_flag;
+        };
+        {
+            // at formation the condition is already applied (on the stored states)
+            H4System sys;
+            sys.init(makeSystem(0.5, 0.017), rg, m2, o2, 32, 1);
+            CHECK(sys.h4.groups[0].perturber.need_resolve_flag, "S13 at formation the condition is applied (strong: resolved immediately)");
+        }
+        CHECK(!resolvedOnceStepped(makeSystem(1.0e-5, 0.017), rg, 32, m2, o2, 0), "S13 weak perturber (0.05 x the boundary): the group stays a point mass");
+        CHECK(resolvedOnceStepped(makeSystem(0.5, 0.017), rg, 32, m2, o2, 0), "S13 strong perturber (2.3e3 x): the group resolves");
+        CHECK(resolvedOnceStepped(makeSystem(0.5, 0.008), rg, 32, m2, o2, 0), "S13 strong perturber inside r_crit: resolved as well (the pre-merge stretch uses the exact force)");
+        CHECK(resolvedOnceStepped(makeSystem(1.0e-3, 0.017), rg, 32, m2, o2, 0), "S13 N_s 32: tide 1.4e-6 resolves");
+        CHECK(!resolvedOnceStepped(makeSystem(1.0e-3, 0.017), rg, 16, m2, o2, 0), "S13 N_s 16: the same tide stays unresolved (boundary 4.8e-6)");
+        // typing: r_group 0.1, perturber at 0.176 (tide 1.27e-6): a single resolves the group (R_c = 3e-7);
+        // a tight binary group of the same total mass does not (R_c = 3e-6) and stays unresolved itself
+        // (the first binary's tide on it at its apo 3.8e-5 is 1.0e-8)
+        {
+            const Float rg2 = 0.1, d2 = 0.176;
+            CHECK(resolvedOnceStepped(makeSystem(0.5, d2), rg2, 32, m2, o2, 0), "S13 a single perturber, tide 1.3e-6: resolves (single-binary boundary)");
+            std::vector<Particle> p;
+            COMM::Binary bin;
+            setOrbit(bin, 0.5, 0.5, a_in, e_in);
+            Particle q1, q2, b1, b2;
+            COMM::Binary::orbitToParticle(q1, q2, bin, 0.0, 1.0);
+            setOrbit(bin, 0.5, 0.5, 2.0e-5, e_in);
+            COMM::Binary::orbitToParticle(b1, b2, bin, COMM::PI, 1.0);   // at apo: separation 3.8e-5
+            b1.pos[0] += d2;  b2.pos[0] += d2;
+            p.push_back(q1); p.push_back(q2); p.push_back(b1); p.push_back(b2);
+            const std::vector<int> m4 = {0,1,2,3}, o4 = {0,2,4};
+            CHECK(!resolvedOnceStepped(p, rg2, 32, m4, o4, 0), "S13 a binary perturber, the same tide: unresolved (binary-binary boundary)");
+            CHECK(!resolvedOnceStepped(p, rg2, 32, m4, o4, 1), "S13 the perturber binary itself: unresolved (the tide on it is 1.0e-8)");
+        }
+        // flip bookkeeping: a flip re-initializes the step, a repeated value does not
+        {
+            Neighbor<Particle> nb;
+            nb.checkGroupResolve(true);
+            CHECK(nb.need_resolve_flag && nb.initial_step_flag, "S13 flip to resolved sets the step re-initialization flag");
+            nb.initial_step_flag = false;
+            nb.checkGroupResolve(true);
+            CHECK(nb.need_resolve_flag && !nb.initial_step_flag, "S13 staying resolved leaves the step alone");
+            nb.checkGroupResolve(false);
+            CHECK(!nb.need_resolve_flag && nb.initial_step_flag, "S13 flip back to the point mass sets the step re-initialization flag");
         }
     }
 

@@ -66,9 +66,9 @@ import numpy as np
 # ----------------------------------------------------------------------------------------------
 # shared constants of the tidal-strength boundary (the defaults of the driver options)
 # ----------------------------------------------------------------------------------------------
-RC_SB = 3.0e-7      # tidal boundary of single-binary candidates at N_s = 32 (paper; --group-switch-rc-sb)
-RC_BB = 3.0e-6      # tidal boundary of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; --group-switch-rc-bb)
-RC_SLOPE = 4.0      # R_c = R_c(32) * (32/N_s)^RC_SLOPE (--group-switch-rc-slope); no eccentricity factor, no K_enc
+RC_SB = 3.0e-7      # tidal boundary of single-binary candidates at N_s = 32 (paper; --group-switch-tide-sb)
+RC_BB = 3.0e-6      # tidal boundary of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; --group-switch-tide-bb)
+RC_SLOPE = 4.0      # R_c = R_c(32) * (32/N_s)^RC_SLOPE (--group-switch-tide-slope); no eccentricity factor, no K_enc
 
 
 def rc_sb(ns, e_o=0.0):
@@ -492,7 +492,7 @@ SUITES = {"ts2": suite_ts2, "ts3": suite_ts3, "ts3r": suite_ts3r, "ts4": suite_t
 # above every tidal strength vetoes every GATED merge but lets the root rule accept every
 # out-of-scope pair, and vice versa -- the controls force the gate branch only, they are no
 # longer complete merge-everything / split-everything representations (unified 2026-12-23)
-FORCE_SPLIT = "--group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30"
+FORCE_SPLIT = "--group-switch-tide-sb 1e30 --group-switch-tide-bb 1e30"
 REP_FLAGS = {
     "split": "--g-func 1 " + FORCE_SPLIT,
     "auto": "--g-func 1",
@@ -1521,8 +1521,8 @@ def ts7_job_rows(wd, binary, legacy_binary=None):
     # gate branch to merge / split every gated candidate (see the FORCE_SPLIT note above: the
     # controls force the gate branch only)
     if not only_recover and 1 in seeds:
-        rows.append("c500_s1__force_merge__plain\t%s\t%s --g-func 1 --group-switch-rc-sb 1e-30 --group-switch-rc-bb 1e-30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
-        rows.append("c500_s1__force_split__plain\t%s\t%s --g-func 1 --group-switch-rc-sb 1e30 --group-switch-rc-bb 1e30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
+        rows.append("c500_s1__force_merge__plain\t%s\t%s --g-func 1 --group-switch-tide-sb 1e-30 --group-switch-tide-bb 1e-30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
+        rows.append("c500_s1__force_split__plain\t%s\t%s --g-func 1 --group-switch-tide-sb 1e30 --group-switch-tide-bb 1e30\tinput.dat" % (os.path.join(ic_dir, "c500_s1.dat"), binary + " " + common))
     return rows
 
 

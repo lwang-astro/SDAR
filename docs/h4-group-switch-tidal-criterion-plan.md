@@ -273,11 +273,13 @@ group until the far edge), i.e. it is itself time-asymmetric.
   were removed on 2026-12-21 — the integrator has no test- or print-only
   member, and `ADJUST_GROUP_DEBUG` is back to its pre-gate content.
 
-- `hermite.cxx` options (BTLogH build): `--group-switch-rc-sb`,
-  `--group-switch-rc-bb`, `--group-switch-rc-slope` (v1.3, 2026-12-21: the
+- `hermite.cxx` options (BTLogH build): `--group-switch-tide-sb`,
+  `--group-switch-tide-bb`, `--group-switch-tide-slope` (v1.3, 2026-12-21: the
   twelve boundary options of v1/v1.2 are replaced by these three — the paper
   value per type plus one step-scale slope; `--group-switch-kenc` was removed
-  with the exemption), plus the three e-auto-step options of the AR driver
+  with the exemption; renamed 2026-12-25 from `--group-switch-rc-sb/bb/slope` —
+  "Rc" reads like the cluster core radius, which the literature also uses Rc
+  for), plus the three e-auto-step options of the AR driver
   (`--ecc-auto-step`, `-e`, `-de`), which need `--g-func 1` when armed. The
   `--group-switch <0|1>` mode option was removed with the 2026-12-23
   unification: the criterion is always on. The diagnostic and test options
@@ -682,12 +684,14 @@ complete, no anomalies, worst error 5.3e-6 at rc=1e-7 s3):
   the unification for the state-function symmetry) and always-resolve
   (exact forces — removed by §3.6). **Author decision (2026-12-25)**:
   the distance-split monopole truncation is recorded as a retained
-  limitation of this change and closed by design in item 12 (the
-  formation-side perturbation gate restored inside the shared state
-  function). The conditional resolve was weighed and rejected: two
-  force laws with a runtime switch, the mixed resolved/unresolved state
-  re-activates kernels dormant since 2020 (the calcAccPert lesson), and
-  the break/reform cycle persists.
+  limitation of this change; closing it is item 12. Its first attempt,
+  the formation-side perturbation gate, failed validation the same day
+  (item 12: refused pairs integrate badly in the Hermite layer and the
+  membership toggle chatters); the second attempt, the conditional
+  resolve (the option weighed and set aside here), is implemented and
+  validated — it closes the corner exactly (the isolated cases become
+  bitwise member-sum) at a 32% cluster cost and a valley move to 1e-6;
+  adopted 2026-12-25 (item 12; the driver default moves to 1e-6).
 - PeTar `make -j6` passes with the shared-layer change.
 
 
@@ -1416,7 +1420,9 @@ Remaining:
    invariants), and `tools/perturber.py` (docstring); keep the two
    untracked `docs/*.pdf` out; bump `VERSION` in the same commit
    (SDAR has no `release.note`). The M2 decision is recorded (§3.6:
-   retained limitation of this change, closed by design by item 12).
+   retained limitation of this change; item 12 is still open — its first
+   attempt, the formation-side perturbation gate, failed validation the
+   same day).
 10. **Centre-of-mass step law of resolved groups** (measured on seed 5, §3.5
     *Seed 5 diagnosed*): the Hermite c.m. force of a resolved group is the
     mass-weighted sum of its members' forces, so it carries the inner-orbit
@@ -1447,12 +1453,126 @@ Remaining:
 11. (mooted 2026-12-24: the per-node break check was removed, §3.5
     "Root-only break" — no per-node evaluation, no deep-dissolution or
     cut-point question.)
-12. **Formation-side perturbation gate** (decided 2026-12-25; closes the
-    §3.6 M2 gap — the distance-split wide-binary corner). The legacy's
-    first protection layer, restored in modern form inside the shared
-    state function: a candidate pair is not grouped when a perturber that
-    cannot join the cascade lies beyond r_crit and its tide on the pair's
-    orbit exceeds the boundary family. Design constraints:
+12. **Distance-split wide-binary corner** (§3.6 M2 — open; the limitation
+    is recorded, not yet closed).
+    *Attempt 1, 2026-12-25 — the formation-side perturbation gate* (the
+    author's option 1): a candidate pair is not grouped when a perturber
+    that cannot join the cascade lies beyond r_crit and its tide on the
+    pair's orbit at apo exceeds R_c(type, N_s), one predicate on both
+    sides. Implemented as designed — the legacy's first protection layer
+    in modern form; patch archived at
+    /tmp/gs_gate/item12_attempt1_gate.patch, working tree back at bfdfd23.
+    The rule's own unit checks passed (137/137) and the campaign rejected
+    it (/tmp/gs_gate):
+    - isolated t3/q4: the refused pairs fall to the Hermite layer and are
+      integrated badly there — t3 a_in = 6.5e-6 aborts (dt < dt_min, dE
+      6.7e-2); t3 2.2e-5 gives 7.2e-2 against 3.5e-3 without the gate and
+      4.0e-7 with the member-sum; t3 6.5e-5 2.6e-3 (1.1e-2 / 2.2e-6); q4
+      7.8e-4 / 1.7e-4 / 2.6e-5 (member-sum 3.2e-7 / 4.6e-6 / 3.2e-3);
+      form/break chatter 26–49 events per case (baseline 2–9) — the rule
+      toggles membership as the perturber's distance crosses the threshold,
+      and the two sides evaluate at different times (the break side's
+      stale group c.m. against the formation side's fresh singles);
+    - cluster default (7 seeds): s1/s3/s6 bitwise identical (no group ever
+      reaches the boundary); s2/s4/s5/s7 errors 76–1087× the baseline
+      (1.0e-4 … 3.0e-4), s2 transitions 36703 against 230, total wall 2.3×
+      (s4 26×); the grid valley at 3e-6 disappears (a plateau ~60× m0 for
+      rc ≤ 3e-6);
+    - PeTar does not compile: the scan assumed `pos` to be `Float*` and
+      ids `int`; PeTar's `PtclHard` has `F64vec`/`S64` (the 2026-12-18
+      lesson, repeated — the compile check was not run before the
+      campaign).
+    Verdict: refusing AR grouping is the wrong instrument for this gap —
+    the AR group is the better representation of a perturbed binary, and a
+    membership toggle couples a representation change to the phase of the
+    tide. The author's concern about this option (Hermite accuracy on the
+    refused pairs) was the operative one; the conductor's preference for
+    it over option 2 was wrong on the merits.
+    *Attempt 2, 2026-12-25 — the conditional resolve (the author's option 2; the
+    §3.6 "rejected condition" revisited with the M2 understanding): implemented
+    and validated.* The group keeps its AR membership; only the cross-group
+    force law switches — `need_resolve_flag` is set while the strongest tide
+    the other objects exert on the group's orbit at its apoapsis reaches the
+    boundary (the attempt-1 tide scan, `calcFarPertTideRatio`, reused with
+    index-based field access for PeTar's `F64vec`/`S64`): a strongly tided
+    group recovers the member-sum c.m. force and the member pair kernels, a
+    quiet one stays a point mass at its predicted c.m. Evaluated at formation
+    (addGroups, stored states) — a first revision that evaluated only in the
+    block step left the group unresolved for its first, monopole-large c.m.
+    step, during which a strongly perturbed orbit crossed the break boundary
+    and churned (the isolated t3 6.5e-5 burst: 185/187 events, error 2.7e-3;
+    fixed by the formation-time evaluation) — and re-evaluated each block step
+    (predicted states, one instant). The merged-resolved momentum invariant
+    holds by construction (PeTar's calcAccPert is flag-free; the pair kernels
+    are point pairs both ways).
+    Validation (unit tests 144/144 double and MPFR, 20 new checks of the
+    condition; PeTar make passes; /tmp/gs_gate3):
+    - isolated: bitwise identical to the member-sum arm on all 8 cases
+      (t3/q4 scale cases and both merged controls) — errors 2.247e-6,
+      4.032e-7, 3.983e-7, 3.199e-3, 4.610e-6, 3.198e-7 against the committed
+      1.086e-2, 3.535e-3, 1.533e-5, 1.162e-2, 3.347e-4, 7.741e-6; the M2
+      corner is closed exactly; no event bursts;
+    - cluster default (rc_bb 3e-6): median error ratio vs the committed
+      1.000 (s4 0.49x, s7 0.83x better; s2 1.29x, s3 1.33x, s5 1.81x worse;
+      vs the member-sum era median 1.35x worse — the cluster was already at
+      the 1e-7..1e-6 level, nothing to recover); cost 339 s wall against the
+      committed 257 s (+32%, dominated by s5 272 s vs 201 s — the resolved
+      groups' step-cutting) and the member-sum era's 828 s; transitions at
+      the baseline level (no churn);
+    - grid: the valley moves to rc_bb 1e-6 (median m1/m0 0.287 against the
+      committed 0.415 there and its minimum 0.315 at 3e-6; gate3 at 3e-6 is
+      0.572); no anomalies (35/35, worst 4.5e-6).
+    Standing risks: the mixed resolved/unresolved kernels ran only in the
+    isolated cases and the cluster window (they are the pre-2020 paths, now
+    exercised again); flag flips at the threshold are absorbed by
+    initial_step_flag; the seed-5-type step-cutting returns for resolved
+    groups (bounded by the condition). Adopting means moving the default
+    rc_bb to 1e-6 (item 1 recalibration). **Author decision (2026-12-25):
+    ADOPTED** -- the conditional resolve is the production behavior and the
+    driver default moves to rc_bb = 1e-6 (the 2026-12-25 grid's valley;
+    the committed design's 3e-6 default gave 0.572 under attempt 2 against
+    0.287 at 1e-6).
+    *Attempt 3 evaluation, 2026-12-25 — always-resolve + a raised boundary
+    (the author's option 3): rejected by the production-window evidence.*
+    The premise — merging the strongly interacting B-B pairs removes the
+    step-cutting (structurally true: the merged group's c.m. force sees only
+    the smooth far field, the internal pair forces cancel in the c.m. sum) —
+    was tested with the archived always-resolve build (/tmp/gs_uni/hermite.uni2)
+    at rc_bb in {3e-6, 1e-5, 3e-5, 1e-4} (/tmp/gs_opt3):
+    - t = 0.05: the 1e-5 cell's cheapness REPLICATES (135.5 s total prof
+      against the archived 130.3 s; median 3.27e-7, worst 1.02e-6) — 1.7x
+      cheaper than the committed, 2.3x cheaper than attempt 2; 3e-5 and 1e-4
+      add no cost benefit and worsen the worst error (1.74e-6, 2.50e-6);
+      lowering the boundary fails too (the 2026-12-22 grid: 888 s at 1e-7,
+      1388 s at 3e-7 — over-grouping);
+    - t = 0.5: seed 5 does NOT complete within 2700 s at ANY of the four
+      boundaries (3e-6: 5 rows; 1e-5: 18 rows), while the committed completes
+      it in 913 s (6.40e-6) and attempt 2 in 2005 s (3.82e-5). The
+      late-forming compact pairs re-trigger the step-cutting in the
+      split-resolved state regardless of the boundary: the always-resolve
+      cost is structural and emerges with the cluster's evolution — the
+      t = 0.05 window understates it.
+    Verdict: the boundary is the wrong instrument for a force-law cost
+    (raising it fails the long window, lowering it over-groups), and
+    always-resolve itself fails the production window. The M2 fix therefore
+    stands between attempt 2 (adopt: +32% short-window cost, completes
+    everywhere) and the committed design (the M2 corner as a retained
+    limitation). All t = 0.5 errors, for every design, sit in the 1e-5 band
+    — item 1's recalibration territory, unchanged.
+    *Reference point, 2026-12-25 — the original m0 (the legacy criterion +
+    always-resolve, /tmp/gs_uni/hermite.legacy): measured for the decision.*
+    Its M2 corner is clean (exact forces; the isolated cases at the
+    member-sum level, q4 6.5e-5 at 3.2e-3 as in every arm). At t = 0.05 it
+    costs 866 s (the 2026-12-22 baselines; seed 5 295 s — the legacy kappa
+    gate dodges part of the unified criterion's seed-5 pathology, the other
+    seeds cost more). At t = 0.5 seed 5 TIMES OUT (exit 124, 17 rows to
+    t = 0.258 in 2700 s — the same stopping point as always-resolve at
+    1e-5; the last binary table shows the tight pair, semi 2e-6, grinding).
+    So the seed-5 production-window pathology predates this session's
+    work: the monopole change (bfdfd23) is what fixed it (913 s). Returning
+    to m0 gives up both that fix and 3.4x the short-window cost; attempt 2
+    dominates m0 on every axis except the single force law.
+    The attempted design, for the record: design constraints:
     - *Cascade protection*: perturbers within r_crit of the pair are
       exempt from the refusal — they enter through the normal cascade
       (the gate merges the strongly interacting system). Without this

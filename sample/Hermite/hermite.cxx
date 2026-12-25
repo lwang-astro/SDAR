@@ -62,9 +62,9 @@ public:
     COMM::IOParams<int>     g_func_option;
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-    COMM::IOParams<double>  group_switch_rc_sb;
-    COMM::IOParams<double>  group_switch_rc_bb;
-    COMM::IOParams<double>  group_switch_rc_slope;
+    COMM::IOParams<double>  group_switch_tide_sb;
+    COMM::IOParams<double>  group_switch_tide_bb;
+    COMM::IOParams<double>  group_switch_tide_slope;
 #endif
 #ifdef AR_ECC_AUTO_STEP
     COMM::IOParams<int>     ecc_auto_step;
@@ -120,9 +120,9 @@ public:
         , g_func_option      (input_par_store, 0,                  "g-func",          "time transformation (g) function mode;  0: standard LogH - sum of all pair potentials;  1: " AR_G_FUNC_METHOD_NAME AR_G_FUNC_AUTO_DESC)
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-        , group_switch_rc_sb (input_par_store, 3.0e-7,             "group-switch-rc-sb",  "tidal-strength boundary R_c of single-binary triples at the reference substep number N_s = 32 (BTLogH paper)")
-        , group_switch_rc_bb (input_par_store, 3.0e-6,             "group-switch-rc-bb",  "R_c of binary-binary (and higher-order) candidates at N_s = 32 (production-regime scan; the paper value 1.6e-3 holds in the paper-cap regime)")
-        , group_switch_rc_slope(input_par_store, 4.0,              "group-switch-rc-slope", "log-log slope of R_c in N_s: R_c = R_c(32)*(N_s/32)^(-slope); the H4 error does not depend on the substep number while the BTLogH error does, so one scale factor carries the resolution dependence")
+        , group_switch_tide_sb (input_par_store, 3.0e-7,             "group-switch-tide-sb",  "tidal-strength boundary of single-binary triples at the reference substep number N_s = 32 (BTLogH paper)")
+        , group_switch_tide_bb (input_par_store, 3.0e-6,             "group-switch-tide-bb",  "tidal-strength boundary of binary-binary (and higher-order) candidates at N_s = 32 (production-regime scan; the paper value 1.6e-3 holds in the paper-cap regime)")
+        , group_switch_tide_slope(input_par_store, 4.0,              "group-switch-tide-slope", "log-log slope of the boundary in N_s: boundary = boundary(32)*(N_s/32)^(-slope); the H4 error does not depend on the substep number while the BTLogH error does, so one scale factor carries the resolution dependence")
 #endif
 #ifdef AR_ECC_AUTO_STEP
         , ecc_auto_step      (input_par_store, 0,                  "ecc-auto-step",    "ecc-auto-step (BTLogH only): subdivision factor for AR steps whose span meets a leaf pericenter corridor;  0 or 1: off","requires --g-func 1")
@@ -158,9 +158,9 @@ public:
             {g_func_option.key,            required_argument, &h4_flag, 21},
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-            {group_switch_rc_sb.key,       required_argument, &h4_flag, 33},
-            {group_switch_rc_bb.key,       required_argument, &h4_flag, 34},
-            {group_switch_rc_slope.key,    required_argument, &h4_flag, 38},
+            {group_switch_tide_sb.key,       required_argument, &h4_flag, 33},
+            {group_switch_tide_bb.key,       required_argument, &h4_flag, 34},
+            {group_switch_tide_slope.key,    required_argument, &h4_flag, 38},
 #endif
 #ifdef AR_ECC_AUTO_STEP
             {ecc_auto_step.key,            required_argument, &h4_flag, 41},
@@ -264,15 +264,15 @@ public:
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
                 case 33:
-                    group_switch_rc_sb.value = atof(optarg);
+                    group_switch_tide_sb.value = atof(optarg);
                     opt_used += 2;
                     break;
                 case 34:
-                    group_switch_rc_bb.value = atof(optarg);
+                    group_switch_tide_bb.value = atof(optarg);
                     opt_used += 2;
                     break;
                 case 38:
-                    group_switch_rc_slope.value = atof(optarg);
+                    group_switch_tide_slope.value = atof(optarg);
                     opt_used += 2;
                     break;
 #endif
@@ -491,9 +491,9 @@ int main(int argc, char **argv){
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
     // tidal-strength group-membership criterion (unified 2026-12-23, always on; the legacy
     // distance + slowdown rule is reproduced from the git history, e.g. 4371574)
-    manager.group_switch_rc_sb = iop.group_switch_rc_sb.value;
-    manager.group_switch_rc_bb = iop.group_switch_rc_bb.value;
-    manager.group_switch_rc_slope = iop.group_switch_rc_slope.value;
+    manager.group_switch_tide_sb = iop.group_switch_tide_sb.value;
+    manager.group_switch_tide_bb = iop.group_switch_tide_bb.value;
+    manager.group_switch_tide_slope = iop.group_switch_tide_slope.value;
 #endif
 #ifdef AR_ECC_AUTO_STEP
     // ecc-auto-step (default off); designed and validated for the BTLogH product g only

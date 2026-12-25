@@ -129,12 +129,15 @@ of stacking, 2026-12-21):
    higher-order otherwise. `N_s = 32/ds_scale`. The boundary is the base
    value per type at `N_s` = 32 (S–B: the paper's; B–B: the production scan
    2026-12-22) times one step-scale factor,
-   `R_c = R_c(32) (N_s/32)^(-group_switch_rc_slope)`
-   (`HermiteManager::groupSwitchRc`; slope 4 reproduces the paper's
+   `boundary = boundary(32) (N_s/32)^(-group_switch_tide_slope)`
+   (`HermiteManager::groupSwitchTide`; slope 4 reproduces the paper's
    binary–binary crossing 1.6e-3 → 5e-6 from `N_s` = 32 to 128, since the H4
    error does not depend on the substep number while the BTLogH error does;
    at the production default `ds_scale` = 1 the boundary is the base value):
    `--group-switch-rc-sb` 3e-7, `--group-switch-rc-bb` 3e-6 (binary–binary
+   boundary; renamed 2026-12-25 to `--group-switch-tide-sb/bb`: the old
+   names read like the cluster core radius, which Rc also means in the
+   literature
    and higher-order; the production-regime scan of 2026-12-22 -- see
    `docs/h4-group-switch-tidal-criterion-plan.md` item 1 -- moved the default
    from the paper's 1.6e-3, which over-splits under the production stepper:

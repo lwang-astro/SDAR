@@ -54,9 +54,9 @@ namespace H4{
         // tidal-strength group-membership criterion (groupedCriterion); unified 2026-12-23:
         // the legacy distance + slowdown (kappa) rule and the mode switch are retired
         // (reproduce the legacy rule from the git history, e.g. 4371574)
-        Float group_switch_rc_sb; ///> tidal-strength boundary R_c of single-binary candidates at the reference substep number N_s = 32 (BTLogH paper)
-        Float group_switch_rc_bb; ///> tidal-strength boundary R_c of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; the paper value 1.6e-3 holds in the paper-cap regime, see docs/h4-group-switch-tidal-criterion-plan.md)
-        Float group_switch_rc_slope; ///> log-log slope of R_c in N_s (groupSwitchRc)
+        Float group_switch_tide_sb; ///> tidal-strength boundary of single-binary candidates at the reference substep count N_s = 32 (BTLogH paper)
+        Float group_switch_tide_bb; ///> tidal-strength boundary of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; the paper value 1.6e-3 holds in the paper-cap regime, see docs/h4-group-switch-tidal-criterion-plan.md)
+        Float group_switch_tide_slope; ///> log-log slope of the boundary in N_s (groupSwitchTide)
 
         HermiteManager(): reinitialize_step_dm_criterion(0.0), reinitialize_step_de_criterion(0.0), n_neighbor_max(300), interaction(), step()
 #ifdef HERMITE_ONLY_CALC_NEIGHBOR_FORCE
@@ -65,7 +65,7 @@ namespace H4{
 #ifdef ADJUST_GROUP_PRINT
                         , group_info_output()
 #endif
-                        , group_switch_rc_sb(3.0e-7), group_switch_rc_bb(3.0e-6), group_switch_rc_slope(4.0)
+                        , group_switch_tide_sb(3.0e-7), group_switch_tide_bb(3.0e-6), group_switch_tide_slope(4.0)
                         {}
 
         //! check whether parameters values are correct
@@ -77,7 +77,7 @@ namespace H4{
             ASSERT(reinitialize_step_dm_criterion>=0.0);
             ASSERT(reinitialize_step_de_criterion>=0.0);
             ASSERT(n_neighbor_max>0);
-            ASSERT(group_switch_rc_sb>0.0 && group_switch_rc_bb>0.0 && group_switch_rc_slope>=0.0);
+            ASSERT(group_switch_tide_sb>0.0 && group_switch_tide_bb>0.0 && group_switch_tide_slope>=0.0);
             ASSERT(interaction.checkParams());
             ASSERT(step.checkParams());
 #ifdef HERMITE_ONLY_CALC_NEIGHBOR_FORCE
@@ -96,28 +96,28 @@ namespace H4{
             //<<"r_neighbor_crit : "<<r_neighbor_crit<<std::endl;
             _fout<<"reinitialize_step_dm_criterion : "<<reinitialize_step_dm_criterion<<std::endl
                  <<"reinitialize_step_de_criterion  : "<<reinitialize_step_de_criterion<<std::endl;
-            _fout<<"group_switch_rc_sb           : "<<group_switch_rc_sb<<std::endl
-                 <<"group_switch_rc_bb           : "<<group_switch_rc_bb<<std::endl
-                 <<"group_switch_rc_slope        : "<<group_switch_rc_slope<<std::endl;
+            _fout<<"group_switch_tide_sb           : "<<group_switch_tide_sb<<std::endl
+                 <<"group_switch_tide_bb           : "<<group_switch_tide_bb<<std::endl
+                 <<"group_switch_tide_slope        : "<<group_switch_tide_slope<<std::endl;
             interaction.print(_fout);
             step.print(_fout);
         }
 
-        //! tidal-strength boundary R_c of a candidate type at a substep number N_s
-        /*! R_c = R_c(32) * (N_s/32)^(-group_switch_rc_slope). The substep number per effective
+        //! tidal-strength boundary of a candidate type at a substep number N_s
+        /*! boundary = boundary(32) * (N_s/32)^(-group_switch_tide_slope). The substep number per effective
             orbit is N_s = 32/ds_scale, so the production default ds_scale = 1 gives the base
-            value. Type 0 (single-binary) uses group_switch_rc_sb; types 1 (binary-binary) and
-            2 (higher-order) use group_switch_rc_bb. Computed in double: R_c is an
+            value. Type 0 (single-binary) uses group_switch_tide_sb; types 1 (binary-binary) and
+            2 (higher-order) use group_switch_tide_bb. Computed in double: the boundary is an
             order-of-magnitude quantity and std::pow has no mpfr::mpreal overload.
             N_s below 1 is clamped to 1 (ds_scale above 32): coarser than one
-            substep per orbit keeps raising R_c along the same power law.
+            substep per orbit keeps raising the boundary along the same power law.
             @param[in] _type: 0 single-binary, 1 binary-binary, 2 higher-order
             @param[in] _ns: substep number per effective orbit
-            \return R_c
+            \return the boundary value
          */
-        Float groupSwitchRc(const int _type, const Float _ns) const {
-            const double base = static_cast<double>(_type==0 ? group_switch_rc_sb : group_switch_rc_bb);
-            const double slope = static_cast<double>(group_switch_rc_slope);
+        Float groupSwitchTide(const int _type, const Float _ns) const {
+            const double base = static_cast<double>(_type==0 ? group_switch_tide_sb : group_switch_tide_bb);
+            const double slope = static_cast<double>(group_switch_tide_slope);
             return Float(base*std::pow(32.0/std::max(1.0, static_cast<double>(_ns)), slope));
         }
 
@@ -358,6 +358,89 @@ namespace H4{
         typedef ParticleH4<Tparticle> H4Ptcl;
         typedef AR::TimeTransformedSymplecticIntegrator<Tparticle, H4Ptcl, TARpert, TARacc, ARInformation<Tparticle>> ARSym;
 
+        //! strongest tide on a group's orbit from the other objects, in units of the boundary
+        /*! The resolve condition (plan item 12, attempt 2). The tide of every other single and
+          group on the group's orbit at its apoapsis,
+            R_p = (M_p/M_group)(apo/r_p)^3,
+          the gate's R_k normalization, divided by the boundary of the group+perturber
+          configuration, R_c(type, N_s): type 0 a single on a two-member group, 1 a binary on
+          a two-member group, 2 otherwise. In the block step (_use_pred true) all positions and
+          masses are the predicted states pred_, so the scan sees one instant -- the block time
+          of the coming force calculation; at formation (_use_pred false) the stored states are
+          read, because the initial addGroups runs before the first prediction. The group's own
+          objects are skipped (by particle index for the members being grouped, by group index
+          in the block step), so are massless entries. Fields are accessed by index: the particle
+          type differs between the SDAR driver (Float[3]) and PeTar (F64vec).
+          @param[in] _pos_cm[3]: group c.m. position
+          @param[in] _mass_cm: group total mass
+          @param[in] _apo: apoapsis of the group's root orbit (its extent)
+          @param[in] _n_group: member count of the group (2 for a binary)
+          @param[in] _skip_single_idx,_n_skip_single: particle indices to skip (the members being grouped; formation)
+          @param[in] _skip_group_idx: group index to skip (the block step)
+          @param[in] _use_pred: true read the predicted states, false the stored ones
+          \return max_p R_p/R_c (0 when none)
+         */
+        Float calcFarPertTideRatio(const Float* _pos_cm, const Float _mass_cm, const Float _apo,
+                                   const int _n_group, const int* _skip_single_idx, const int _n_skip_single,
+                                   const int _skip_group_idx, const bool _use_pred) const {
+            if (!(_mass_cm>0.0) || !(_apo>0.0)) return Float(0.0);
+            Float ratio_max = Float(0.0);
+            const Float apo3 = _apo*_apo*_apo;
+            const Float ns = Float(32.0)/ar_manager->ds_scale;
+            const int type_single = (_n_group==2) ? 0 : 2;
+            // singles
+            const int n_single = index_dt_sorted_single_.getSize();
+            const int* single_list = index_dt_sorted_single_.getDataAddress();
+            const auto* ptcl = particles.getDataAddress();
+            for (int k=0; k<n_single; k++) {
+                const int j = single_list[k];
+                bool skip = false;
+                for (int q=0; q<_n_skip_single; q++) if (j==_skip_single_idx[q]) { skip = true; break; }
+                if (skip) continue;
+                Float mp, xp[3];
+                if (_use_pred) {
+                    const auto& pj = pred_[j];
+                    mp = pj.mass;
+                    for (int d=0; d<3; d++) xp[d] = pj.pos[d];
+                }
+                else {
+                    mp = ptcl[j].mass;
+                    for (int d=0; d<3; d++) xp[d] = ptcl[j].pos[d];
+                }
+                if (!(mp>0.0)) continue;
+                Float r2 = Float(0.0);
+                for (int d=0; d<3; d++) { const Float dx = xp[d]-_pos_cm[d]; r2 += dx*dx; }
+                const Float ratio = (mp/_mass_cm)*apo3/(r2*sqrt(r2))/manager->groupSwitchTide(type_single, ns);
+                if (ratio>ratio_max) ratio_max = ratio;
+            }
+            // groups
+            const int n_group = index_dt_sorted_group_.getSize();
+            const int* group_list = index_dt_sorted_group_.getDataAddress();
+            const auto* group_ptr = groups.getDataAddress();
+            for (int k=0; k<n_group; k++) {
+                const int jg = group_list[k];
+                if (jg==_skip_group_idx) continue;
+                Float mp, xp[3];
+                if (_use_pred) {
+                    const auto& pj = pred_[jg+index_offset_group_];
+                    mp = pj.mass;
+                    for (int d=0; d<3; d++) xp[d] = pj.pos[d];
+                }
+                else {
+                    const auto& cmj = group_ptr[jg].particles.cm;
+                    mp = cmj.mass;
+                    for (int d=0; d<3; d++) xp[d] = cmj.pos[d];
+                }
+                if (!(mp>0.0)) continue;
+                Float r2 = Float(0.0);
+                for (int d=0; d<3; d++) { const Float dx = xp[d]-_pos_cm[d]; r2 += dx*dx; }
+                const int type = (_n_group==2 && group_ptr[jg].particles.getSize()==2) ? 1 : 2;
+                const Float ratio = (mp/_mass_cm)*apo3/(r2*sqrt(r2))/manager->groupSwitchTide(type, ns);
+                if (ratio>ratio_max) ratio_max = ratio;
+            }
+            return ratio_max;
+        }
+
         //! unified group-membership criterion (pure state function, time-even)
         /*! decides whether a configuration belongs in one AR group; used by BOTH
             checkNewGroup (form when true) and the break check (dissolve when false),
@@ -446,7 +529,7 @@ namespace H4{
                     int type;
                     if (a_bound && b_bound) type = (n_a==2 && n_b==2) ? 1 : 2;
                     else type = ((a_bound ? n_a : n_b)==2) ? 0 : 2;
-                    return (r_min > manager->groupSwitchRc(type, Float(32.0)/ar_manager->ds_scale));
+                    return (r_min > manager->groupSwitchTide(type, Float(32.0)/ar_manager->ds_scale));
                 }
             }
 #else
@@ -461,7 +544,7 @@ namespace H4{
             const Float pert_out = COMM::Binary::calcPertFromForcePot(ar_manager->interaction.gravitational_constant, _acc_cm, _pot_cm);
             const Float r_env = pert_out*_dr*_dr*_dr/(_m1+_m2);
             if (_r_env) *_r_env = r_env;
-            return (r_env < manager->groupSwitchRc(0, Float(32.0)/ar_manager->ds_scale));
+            return (r_env < manager->groupSwitchTide(0, Float(32.0)/ar_manager->ds_scale));
         }
 
         //! membership decision for a candidate pair on the formation side
@@ -947,19 +1030,18 @@ namespace H4{
         }
 
         //! check whether group need to resolve
-        /*! Off-switch (plan section 3.6): a group is a point mass at its
-          predicted c.m. in the Hermite layer by construction — the AR
-          perturbation layer already reads group perturbers as c.m. point
-          masses (calcAccPert), and the gate boundary R_c bounds the
-          monopole's quadrupole error at a merge (~R_c^{2/3} in gate
-          scope; pairs outside it — distance-split, hyperbolic — carry
-          the geometric (a_in/r)^2 scale instead). No condition is
-          evaluated here; a tidal condition on the root orbit was drafted
-          (same R_c family, the inverse of the break-side root rule) and
-          dropped: it re-decided what the switching logic had already
-          decided. The call stays as the single reintroduction point for
-          a future resolve condition; the resolved paths (member-sum
-          kernels, slowdown write-back) are retained, dormant.
+        /*! Resolve condition (plan item 12, attempt 2, 2026-12-25): a group's members are
+          resolved -- the cross-group forces use the member-sum c.m. force and the member pair
+          kernels -- while the strongest tide the other objects exert on the group's orbit at
+          its apoapsis reaches the boundary, calcFarPertTideRatio >= 1; below it the group is
+          a point mass at its predicted c.m. (the monopole truncation is then at most the
+          boundary scale, ~R_c^(2/3) in relative force). The group keeps its AR representation
+          in both states, so nothing toggles membership (the attempt-1 formation gate did,
+          and its form/break chatter failed validation). Evaluated once per block step for
+          the active groups, after predictAll: the scan sees one instant. The root orbit is
+          the one from the last tree generation (at most one adjust stale); an unbound root
+          (a group that is dissolving) uses its current separation as the extent. The flip
+          bookkeeping is in Neighbor::checkGroupResolve.
           @param[in] _n_group: number of groups in index_dt_sorted_group_ to check
          */
         void checkGroupResolve(const int _n_group) {
@@ -967,7 +1049,16 @@ namespace H4{
             ASSERT(_n_group<=index_dt_sorted_group_.getSize());
             for (int i=0; i<_n_group; i++) {
                 const int k = index_dt_sorted_group_[i];
-                groups[k].perturber.checkGroupResolve();
+                auto& groupk = groups[k];
+                const auto& bin_root = groupk.info.getBinaryTreeRoot();
+                const int n_a = bin_root.isMemberTree(0) ? bin_root.getMemberAsTree(0)->getMemberN() : 1;
+                const int n_b = bin_root.isMemberTree(1) ? bin_root.getMemberAsTree(1)->getMemberN() : 1;
+                const Float apo = (bin_root.semi>0.0) ? bin_root.semi*(1.0+bin_root.ecc) : bin_root.r;
+                const auto& pcm = pred_[k+index_offset_group_];
+                Float pos_cm[3];
+                for (int d=0; d<3; d++) pos_cm[d] = pcm.pos[d];
+                const Float ratio = calcFarPertTideRatio(pos_cm, pcm.mass, apo, n_a+n_b, nullptr, 0, k, true);
+                groupk.perturber.checkGroupResolve(ratio >= 1.0);
             }
         }
 
@@ -1743,10 +1834,23 @@ namespace H4{
                 std::cerr<<std::endl;
 #endif
 
-                // initial perturber: a point mass from formation (plan
-                // section 3.6) — the switching decision is the monopole
-                // certificate, so no transient resolved state
-                group_new.perturber.need_resolve_flag = false;
+                // resolve condition at formation (plan item 12, attempt 2): evaluated here, on the
+                // stored states, so the first c.m. step already uses the right force law -- a group
+                // formed unresolved takes a monopole-large first step, during which a strongly
+                // perturbed orbit can cross the break boundary and churn (the isolated t3 burst,
+                // 2026-12-25); the block-step check re-evaluates on the predicted states
+                {
+                    const auto& bin_new = group_new.info.getBinaryTreeRoot();
+                    const int n_a = bin_new.isMemberTree(0) ? bin_new.getMemberAsTree(0)->getMemberN() : 1;
+                    const int n_b = bin_new.isMemberTree(1) ? bin_new.getMemberAsTree(1)->getMemberN() : 1;
+                    const Float apo_new = (bin_new.semi>0.0) ? bin_new.semi*(1.0+bin_new.ecc) : bin_new.r;
+                    Float pos_new[3];
+                    for (int d=0; d<3; d++) pos_new[d] = group_new.particles.cm.pos[d];
+                    const Float ratio_new = calcFarPertTideRatio(pos_new, group_new.particles.cm.mass, apo_new, n_a+n_b,
+                                                                group_new.info.particle_index.getDataAddress(),
+                                                                group_new.particles.getSize(), -1, false);
+                    group_new.perturber.need_resolve_flag = (ratio_new >= 1.0);
+                }
             }
                 
             // modify the sorted_dt array 
@@ -2546,9 +2650,9 @@ namespace H4{
 
             dt_limit_ = step.calcNextDtLimit(time_);
 
-            // neighbor fields are not computed yet, cannot check; groups
-            // are point masses from formation (addGroups), the off-switch
-            // in checkGroupResolve is idempotent
+            // not evaluated here: the resolve condition is applied at formation
+            // (addGroups, on the stored states) and re-evaluated each block step
+            // (checkGroupResolve, on the predicted states)
             // checkGroupResolve(n_init_group_);
             writeBackResolvedGroupAndCreateJParticleList(false);
 

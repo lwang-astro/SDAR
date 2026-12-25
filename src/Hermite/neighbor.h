@@ -230,34 +230,24 @@ namespace H4 {
             if(_group.perturber.initial_step_flag) initial_step_flag = true;
         }
 
-        //! check whether members should be resolved for outside
-        /*! Off-switch (2026-12-24, plan section 3.6): by the H4 switching
-          logic a group in the Hermite layer IS its c.m. — the AR
-          perturbation layer already treats group perturbers as c.m. point
-          masses (calcAccPert reads only the cm), and the gate boundary
-          R_c bounds the c.m. monopole's quadrupole error at a merge
-          (~R_c^{2/3} in the gate's scope: BTLogH, bound pair, bound
-          side) — the gate merges when the tide grows past R_c, so a
-          freshly merged group's outer representation starts at that
-          certified boundary. Pairs outside the gate's scope
-          (distance-split, hyperbolic or degenerate pair orbit,
-          non-BTLogH) carry the geometric (a_in/r)^2 error instead —
-          measured in plan section 3.6's isolated record, an accepted
-          truncation scale.
-          need_resolve_flag therefore stays false: the member-sum c.m.
-          force and the member pair kernels are retained but dormant, and
-          every cross-group force uses the point-mass pair on the predicted
-          c.m. A future regime that needs the member-sum reintroduces its
-          condition in this function alone; the flip bookkeeping is kept
-          for that case: a representation change invalidates the current
-          step size, so the first step after a flip is re-initialized
-          (initial_step_flag, the same mechanism as a neighbor-list
-          change). No hysteresis: the 2020 slowdown-factor suppression
-          oscillated because its threshold did not bound the force jump.
+        //! set whether members should be resolved for outside
+        /*! The condition itself is evaluated by the caller (the Hermite
+          integrator's checkGroupResolve: the strongest tide the other
+          objects exert on the group's orbit at its apoapsis against the
+          boundary, plan item 12 attempt 2). _resolve true: the members are
+          resolved -- the cross-group forces use the member-sum c.m. force
+          and the member pair kernels; false: the group acts as a point
+          mass at the predicted c.m. A flip invalidates the current step
+          size: the first step after it is re-initialized (initial_step_flag,
+          the same mechanism as a neighbor-list change). No hysteresis: the
+          force jump at a flip is the monopole truncation at the boundary
+          (~R_c^{2/3}), and the condition is evaluated on one instant of
+          predicted states. (2026-12-24 to 2026-12-25 the flag was an
+          unconditional off-switch, plan section 3.6.)
          */
-        void checkGroupResolve() {
-            if (need_resolve_flag) {
-                need_resolve_flag = false;
+        void checkGroupResolve(const bool _resolve) {
+            if (need_resolve_flag != _resolve) {
+                need_resolve_flag = _resolve;
                 initial_step_flag = true;
             }
         }
