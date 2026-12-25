@@ -293,7 +293,7 @@ group until the far edge), i.e. it is itself time-asymmetric.
   pre-unification scan records stay the reference. The bench tool takes the
   legacy binary as `--legacy-binary` / `HERMITE_BTLOGH_LEGACY`.
 
-### 3.5 Unified root rule and criterion unification (2026-12-23; implemented in the working tree, uncommitted)
+### 3.5 Unified root rule and criterion unification (2026-12-23; committed)
 
 The kappa rule and the tidal gate measure the same dimensionless family
 (external perturbation / internal binding), but in different
@@ -433,7 +433,9 @@ with the same distance-rule churn). Cost chain:
    force on its centre of mass is the mass-weighted sum of its members'
    forces (`calcOneGroupMemberAccJerkNB`), each member seeing every other
    group's members individually (`Neighbor::checkGroupResolve`, "always
-   resolve" since 2020-04). The c.m. acceleration therefore carries the
+   resolve" since 2020-04; retired 2026-12-24 by the §3.6 off-switch —
+   this section describes the member-sum era, the mechanism whose removal
+   §3.5 measured). The c.m. acceleration therefore carries the
    quadrupole terms of the inner orbits — own and companion's — of relative
    amplitude (s/r)^2 ≈ 1e-5 … 4e-5 here, oscillating at P_in, which no c.m.
    step resolves. Measured at the step times of that c.m. (35217 events):
@@ -488,6 +490,205 @@ c.m. step law, not by checkNewGroup. An earlier version of this record
 attributed the cost to the candidate re-evaluation pinning the centres of
 mass to the finest blocks — no such limit exists (lessons-learned
 2026-12-23). Follow-up: item 10.
+
+### 3.6 Monopole c.m. force, resolve off (2026-12-24; design record, implemented same day)
+
+**Decision**: the Hermite layer's cross-group force is the monopole — a
+group's c.m. force and a single's force from a group both use the
+point-mass pair kernels on the predicted c.m. — unconditionally:
+`Neighbor::need_resolve_flag` is off (groups are point masses from
+formation, `addGroups`; the off-switch is `Neighbor::checkGroupResolve`,
+argument-less again, idempotent in the current state). Everything the flag
+feeds stays in place (the dual `index_group_resolve_`/`index_group_cm_`
+lists, `writeBackResolvedGroupAndCreateJParticleList`,
+`calcOneGroupMemberAccJerkNB` and the member pair kernels, the KDTree
+branches, the sample `ARInteraction::calcAccPert` reference branch) —
+dormant, with `checkGroupResolve` as the single reintroduction point if a
+regime ever needs the member-sum. The decision went through two drafts
+first: a full deletion (git stash, "monopole-deletion variant") — rejected,
+the machinery is the group layer's accurate mode and would have to be
+rewritten; then a tidal resolve condition (below) — rejected as redundant:
+it re-decided what the switching logic had already decided.
+
+Two facts drive the change. (i) *Self-consistency*: by the H4 switching
+logic a separated system IS its c.m. — the gate boundary R_c is the
+same scale that bounds the c.m. monopole's quadrupole error at a merge
+(R_c^{2/3}: 5e-5 at the S–B equal-mass boundary, 2.1e-4 at B–B 3e-6),
+and the gate merges when the tide grows past R_c, so a freshly merged
+group's outer representation starts at that certified boundary — its H4
+force should *be* the monopole; the member-sum instead feeds the
+inner-orbit quadrupole into the c.m. acceleration and the fourth-order
+criterion cuts the c.m. step to ≈ 8A/(η_4² |ȧ|) (§3.5 *Seed 5
+diagnosed*). Scope caveat (review M1): the certificate holds in gate
+scope (BTLogH, bound pair, bound side); distance-split pairs
+(r_peri,o > r_crit, never gate candidates) and hyperbolic/degenerate
+pairs fall to the root rule, where split only implies an environment
+condition — their monopole error is the geometric (a_in/r)², not
+R_c^{2/3} (measured below, the isolated record). (ii) *Code fact*: the
+AR perturbation already treats group perturbers as monopoles —
+`calcAccPert` reads a group perturber's `cm` and Taylor-predicts it,
+never the members — so the resolved write-back has no consumer outside
+the H4 resolved-force paths, and the H4 force layer is the only
+inconsistent side.
+
+**The rejected condition** (implemented for one day, then dropped): resolve
+the members iff the strongest-force neighbour's tide on the root orbit
+exceeds the same boundary family, `R_tide = (m_nb/m_group)(apo_root/r_nb)^3
+> R_c(type, N_s)` — the exact inverse of the break-side root rule, so a
+group approaching the break boundary would have its members resolved by
+then. Dropped because it adds a second, weaker decision on top of the one
+the switching logic already made: admission is itself the monopole
+certificate (the gate, the distance check, the root rule all read the same
+field), the strong-tide side is handled by break, and a flip mechanism
+(bookkeeping, hysteresis arguments, brackets) was being designed to serve
+an intermediate state that the two-sided switching does not need. The
+`m/r²`-strongest-neighbour proxy for `m/r³` and the missing-input defaults
+resolved (fresh group, degenerate orbit) were further judgment surface with
+no certified consumer. (Admission wording corrected 2026-12-24 after
+review: the gate merges when the tide is strong — it hands the strongly
+interacting system to the AR; the certified-monopole regime is the
+boundary scale itself, not a weak-field admission. Hindsight 2026-12-25:
+one premise of the drop was wrong — "the strong-tide side is handled by
+break". The break does fire, but the environment-blind tight-pair rule
+re-forms the pair at the next check: the cycle evades it (the isolated
+record below). The gap the condition would have covered is real; it is
+closed at the criterion instead, item 12.)
+
+**Flip bookkeeping** (kept for the dormant machinery): a flip sets
+`initial_step_flag`, so the first step after a representation change
+re-derives the step size — the same mechanism that absorbs a neighbour-list
+change. No hysteresis was added: the 2020 `_kappa > 11` suppression
+oscillated because its threshold did not bound the force jump; a future
+condition must bound the jump it creates (a certificate at quadrupole size
+does).
+
+**Bug found in the first campaign, fixed same day** (2026-12-24): the
+off-switch enabled the sample `ARInteraction::calcAccPert` else branch
+(never executed since the 2020 always-resolve) — its c.m.-point reference
+leaves a net residual inner force, the inner c.m. drifts in the AR's
+regularized frame, and the 7-seed grid collapsed (dE 1e-2–13, dt_min
+aborts at rc>=3e-7; rc=1e-7 only mildly degraded). A single-difference
+bisect (off-switch + forced member-average branch) restored health in one
+run (s4 3.8e-7), after four code-reading hypotheses had been eliminated
+(pair-kernel asymmetry, stale member slots, KDTree ghosts, corrector
+branches — all clean). Fix (final 2026-12-25): the member-average
+reference is the only path; the c.m.-point branch is removed. It makes
+sum_i m_i (a_i - avg) = 0 identically, keeping the inner c.m. at the AR
+frame origin. Decision path: a first version removed the branch
+(2026-12-24); the author asked for both branches kept and the unresolved
+one fixed in place after PeTar's tidal-tensor closure (PeTar lessons
+2026-10-06: both branches carried the same leak, the c.m. subtraction
+must cover every branch); that version was implemented and verified
+(7-seed default point: 6 identical to 3–4 digits, seed 5 a chaotic
+realization 1.33×; full grid /tmp/gs_mono3, 35/35) — and removing the
+residual mean makes the unresolved branch algebraically equal to the
+member-average, so the author chose the single path ("simplification is
+better"): one formula, no dormant flag-branch (with the flag constant,
+the other branch would never run — the very pattern of this bug). The
+precedent's transferable content is the invariant, not the branch
+count. The restored source rebuilds to a byte-identical binary as the
+/tmp/gs_mono2 grid binary (s3/s6 trajectories bitwise equal). PeTar's
+`src/ar_interaction.hpp` itself runs the member-average branch
+unconditionally (its flag check has been commented out since 2019-03) —
+the convention mismatch was the bug signal. Lesson recorded 2026-12-24,
+revised 2026-12-25 (lessons-learned, dormant-branch invariants).
+
+**Consequences** (semantic, not bitwise — this is the one change in the
+criterion-line series that alters the trajectory):
+
+- The c.m. slot's `acc0`/`pot` become smooth external-only values — the
+  root rule's `R_env` input no longer carries the inner-orbit quadrupole
+  (and the member-sum's quadrupole-order tidal correction in `pot` —
+  the resolved kernels skip the own group, so there was no internal
+  mutual term); the formation adapter's external-only `pot` convention
+  (§3.4) now matches the break-side input exactly, so formation and
+  break read a consistent field.
+- The AR layer: its perturbation values are monopole both before and after
+  (the perturber side always read `cm`); the receiving-side reference is
+  the member-average unconditionally (the flag does not enter the AR
+  perturbation layer — PeTar's convention, its own flag check commented
+  out since 2019-03).
+- Unit-test formation/break brackets: none flipped under the change (the
+  tests are decision-level and the boundary decisions shifted only at
+  the quadrupole level in the cluster population; 124/124 unchanged).
+
+**Validation** (completed 2026-12-24; record corrected after review M3/M4):
+unit tests 124/124 double and MPFR (no bracket flipped — no test file
+changed); the full 7-seed × 5-rc grid re-run for the monopole
+re-calibration on the fixed build (below — the first grid's numbers are
+the broken-build record, not a calibration); builds double/MPFR/plain/
+PeTar all pass; the A/B against /tmp/gs_uni at the default — item 10c
+folded in: mode 1's accuracy advantage did not survive as a cluster
+median (below), consistent with over-resolution of the outer orbit
+having been part of it. The seed-5 intervention bracket (103 s,
+eps 9.0e-7, §3.5) was conservative on accuracy and optimistic on cost.
+The transition counts match the member-sum production within ±8 (the
+changed `acc0`/`pot` inputs flipped no decision beyond that).
+The boundary defaults (rc_bb = 3e-6, rc_sb = 3e-7, the 2026-12-22 scan)
+were calibrated under the member-sum force; under the monopole the m1
+arm's error budget changes (outer-orbit resolution plus truncation), so
+the scan was re-run and the defaults re-derived — item 1's monopole
+re-calibration.
+
+**Campaign results** (2026-12-24, fixed build, /tmp/gs_mono2, 35/35
+complete, no anomalies, worst error 5.3e-6 at rc=1e-7 s3):
+
+- Grid medians (m1/m0 max-|dE/E0| ratio; m0 = the 2026-12-22 legacy
+  binary's member-sum arm — the ratio mixes the criterion and the force
+  law, it is a population-level yardstick, not a single-difference
+  A/B): 1e-7 1.398, 3e-7 0.697, 1e-6 0.415, **3e-6 0.315**, 1e-5 1.077.
+  Against the member-sum-era medians (1e-6 0.31, 3e-6 0.31, 3e-7 0.35,
+  1e-7 higher, 1e-5 0.40): no shift, both sides worse (3e-7 0.35→0.70,
+  1e-6 0.31→0.42, 1e-5 0.40→1.08) — the monopole truncation term adds
+  error on both sides of the valley rather than moving it. The 7-seed
+  medians are single-seed values (s5 carries 1e-6 and 3e-6); win count
+  and geometric mean favour 1e-6 (0.30, 5/7) while worst-seed error
+  favours 3e-6 (1.33e-6 against 1.75e-6): the valley bottom is
+  bracketed to 1e-6…3e-6 and the default rc_bb = 3e-6 is kept.
+- Default 3e-6 vs the member-sum production (/tmp/gs_uni, the
+  single-difference A/B): total prof 231 s against 828 s (3.6×; step
+  counts corroborate: H4 group steps 13.8× down, AR steps 4.5× down on
+  s5); accuracy per seed (mono/uni error ratio): s1 8.7×, s2 10.8×,
+  s3 1.01, s4 1.02, s5 0.91, s6 1.29, s7 0.99 — median 1.02: the
+  change buys cost, not accuracy. The two regressions stay ≤ 1.3e-6
+  absolute (the monopole signature); transitions match within ±8.
+  Seed 5: 201 s wall against 841 s (4.2×) with the error better
+  (2.8e-7 against 3.1e-7).
+- Per-seed scatter at 3e-6: s7's 5.8× of its m0 error is pre-existing
+  (5.84 under the member sum); the new scatter is s1 (0.48→4.2×) and
+  s2 (0.30→3.2×) — watch in the PeTar production regime (item 7).
+- Isolated reproducer (review M2, the §3.5 t3/q4 hierarchy cases under
+  the new force law): the split-side monopole error scales as
+  (a_in/r)²|E_out/E_0| — t3/q4 at r_peri,o/r_apo,in = 32/9.5/3.2 give
+  24–8768× the member-sum error, worst 5.9e-1 (forced-split t3 at 3.2);
+  the merged control is unaffected. This is the expected truncation in
+  the uncertified (distance-split) regime, not a coding bug. The regime
+  is NOT "weak tide at large distance": r_crit is an absolute grouping
+  radius unrelated to a_in, so a distance-split pair can carry a strong
+  tide — t3 at ratio 3.2 has Γ ≈ 3%, four orders above R_c (the gate
+  would merge if consulted; the distance rule vetoes first). And the
+  monopole's quadrupole channel, (a_in/r)² of the relative force
+  (r^-2, mass-ratio independent), is a separate error channel from the
+  tidal one the boundary certifies ((M_o/M)(a_in/r)³, r^-3, inner-orbit
+  stability): a weak tide certifies only the inner-orbit channel, never
+  the outer-force one. Facts behind the decision (2026-12-25): the
+  break/reform cycle is criterion-level — the unified root rule breaks
+  the wide in-bucket binary and the environment-blind tight-pair rule
+  re-forms it at the next check (t3 default: member-sum arm brk 5 /
+  new 6, monopole arm brk 2 / new 3 over t = 0.0045 — both force laws
+  cycle), and the legacy had two protection layers in this corner: the
+  formation perturbation gate (`kappa_org >= 1e-2`, strongly perturbed
+  candidates rejected outright, no apoapsis consideration — removed by
+  the unification for the state-function symmetry) and always-resolve
+  (exact forces — removed by §3.6). **Author decision (2026-12-25)**:
+  the distance-split monopole truncation is recorded as a retained
+  limitation of this change and closed by design in item 12 (the
+  formation-side perturbation gate restored inside the shared state
+  function). The conditional resolve was weighed and rejected: two
+  force laws with a runtime switch, the mixed resolved/unresolved state
+  re-activates kernels dormant since 2020 (the calcAccPert lesson), and
+  the break/reform cycle persists.
+- PeTar `make -j6` passes with the shared-layer change.
 
 
 ## 4. Time symmetry: is the current switching strictly time-symmetric?
@@ -975,6 +1176,15 @@ scoping (kept here so they are not lost):
   radius r_apo,in(M_other/(M_comp R_c))^{1/3}) — an architecture decision.
 - Hermite cap: PeTar has no P_in/3 cap (dt_max = dt_soft): calibrate R_c for
   criterion-limited Hermite, or add a per-group cap via `info.dt_limit`.
+- Monopole risk (2026-12-24, review S5): §3.6 activates PeTar's
+  changeover-weighted c.m. kernels (`src/hermite_interaction.hpp` ~L308:
+  `kp` uses the c.m.'s changeover while `k`/`kdot` use the single's — a
+  pot-only asymmetry against the mirror kernel at ~L249;
+  `src/ar_interaction.hpp` ~L473 has a dangling commented-out flag check;
+  `src/hard.hpp` ~L1780 now counts c.m. distances). Go/no-go: an A/B with
+  the momentum monitor and energy (softening on and off) must pass before
+  the sync; the isolated-hierarchy truncation (§3.6 M2) and the s1/s2
+  cluster signature are the acceptance numbers to watch.
 - PeTar re-applies the distance rule at every global step
   (`adjustGroups(true)`); tidal tensor vs merged groups wider than r_group;
   BSE interrupts with longer-lived merged groups; `--ar-group-switch …`
@@ -1068,6 +1278,42 @@ Remaining:
    data row and must be stripped before any bitwise comparison -- see
    lessons-learned 2026-12-22); the gate call stream (5.5M calls, print-
    instrumented copies) agrees call by call.
+   Monopole re-calibration (2026-12-24, §3.6 makes it mandatory): the
+   2026-12-22 U-valley was measured with the member-sum c.m. force, and
+   neither term of its balance carries over. The grouping benefit is
+   unchanged (the inner orbit is AR-integrated either way — that is what
+   the 0.27 median ratio measured), but the m1 arm's error budget gains
+   the monopole truncation term, certified at R_c^{2/3} at the gate and
+   growing with rc (the seed-5 intervention bracket at the default: eps
+   9.0e-7 against the production 3.1e-7 — the over-resolved outer orbit
+   was buying accuracy), and the H4 c.m. steps settle at the outer-orbit
+   requirement instead of the wobble-driven ~5e-7 (seed 5: 727 s →
+   103 s at the same default). The criterion inputs changed semantics as
+   well (the c.m. slot's acc0/pot are smooth external-only values now,
+   matching the formation convention — the effective boundary position
+   shifts at the quadrupole level). The m0 arm is unaffected (mode 0 has
+   no groups; its numbers carry over bitwise). Re-run the scan
+   population under the monopole build — the m1 arm on the rc grid
+   (B–B window plus S–B cells), m0 as the baseline — and re-derive the
+   defaults rc_bb/rc_sb; the expectation is the valley shifts to
+   smaller rc and/or flattens towards ratio ~1 (the truncation term
+   grows with rc while the grouping benefit does not). The §3.6 A/B at
+   the current default is this scan's first point. The 2026-12-24 first
+   grid ran on the broken build (the §3.6 calcAccPert bug) — its numbers
+   are void for calibration; re-run on the fixed build.
+   Scan executed (2026-12-24, fixed build, /tmp/gs_mono2): the valley
+   does NOT shift — the median ratio is minimal at rc_bb = 3e-6 (0.315
+   against the member-sum-era 0.31) but both flanks worsened (3e-7
+   0.35→0.70, 1e-6 0.31→0.42, 1e-5 0.40→1.08): the truncation term
+   adds error on both sides rather than moving the valley. With the
+   medians being single-seed values, the valley bottom is bracketed to
+   1e-6…3e-6 (win count and geometric mean favour 1e-6, worst-seed
+   error favours 3e-6) — the rc_bb default is kept at 3e-6. The m0 arm
+   is the legacy binary's member-sum run, so m1/m0 mixes the criterion
+   and the force law (population yardstick, not single-difference). The
+   recalibration remainder: the rc_sb cells, the production-regime T
+   entries (t = 0.5), and the isolated-reproducer decision (§3.6, M2).
+   Numbers: §3.6 campaign results.
 1a. **AR step controller in long blocks** (prerequisite of item 1 and of the
    PeTar migration): merged BTLogH groups intervene once per inner orbit
    (step grows 2–3× per orbit, halved at pericenter), 92k interventions per 80
@@ -1113,10 +1359,11 @@ Remaining:
    -8.2e-4/+2.95e-4 of binary 302/443). Consequence for this plan: the
    total-energy metric of the m0/m1 comparison measures how long hierarchies
    stay split, i.e. the merge threshold itself, not integrator quality. Open:
-   (i) give the split representation its multipole reaction (force on the
-   perturbers from the members plus the matching potential-energy term) or
-   compare with a representation-aware metric (orbital elements against a
-   reference); (ii) the restart first-step effect above; (iii) the
+   (i) superseded 2026-12-24 by §3.6 — the split representation now IS the
+   monopole (no member reaction to reconstruct); what remains of the ask is
+   the representation-aware metric (orbital elements against a reference)
+   for the isolated-hierarchy record; (ii) the restart first-step effect
+   above; (iii) the
    acceptance rule after one reduction (6.2e5 redone steps above the
    tolerance in 2.4 time units, median 2.1 ×, 99% 21 ×, max 377 ×; see
    `docs/ar-controller-roundoff-floor_notes.md` §6).
@@ -1151,26 +1398,25 @@ Remaining:
    anchor concept is retired with the mode switch; the cluster comparison of
    the unified build against the legacy binary replaces the same-binary
    m1/m0 comparison; the longer-t confirmation continues under item 1.)
-8. **Commit scope** (needs the author's confirmation; updated 2026-12-23 after
-   the unification): already committed — `block_time_step.h` (MPFR
-   sqrt, `69f0e7c`), `src/AR/symplectic_integrator.h` (round-off floor,
-   `c61cdc9`), and the non-criterion slice `b449057` (e-auto-step wiring,
-   `ar-controller`/`etot_sd`/sidecar notes, `BUG_*.md`, two lessons entries,
-   the SKILL ecc-auto-step and reverse-at rows). The remaining criterion
-   commit: `src/Hermite/hermite_integrator.h` (the unified criterion: kappa
-   retired, the mode switch and the guarded branch gone, the root rule for
-   bound and unbound pairs), the group-switch option blocks of
-   `sample/Hermite/hermite.cxx` (`--group-switch` removed), the unit test
-   `sample/test/group_switch_test.cxx` with its Makefile targets (mode arms
-   removed, 118 checks), the bench tool `sample/test/group_switch_bench.py`
-   (gen / cluster / jobs / run / summarize; `--legacy-binary` for the legacy
-   arm), this plan, `docs/legacy_group_criteria_notes.md` (gate section and
-   values), the SKILL `--group-switch-rc-*` row,
-   `minimal-question-sets.md`, `HANDOFF.md`, `binary-scenario-map.md`, the
-   `AGENTS.md` documentation-listing line, the group-switch lessons entries
-   (and the category reorganization that created the Hermite Driver / Group
-   Switching Criterion categories); keep the two untracked `docs/*.pdf` out;
-   bump `VERSION` in the same commit (SDAR has no `release.note`).
+8. **Commit scope** (needs the author's confirmation; updated 2026-12-24
+   after the §3.6 implementation): already committed — `block_time_step.h`
+   (MPFR sqrt, `69f0e7c`), `src/AR/symplectic_integrator.h` (round-off
+   floor, `c61cdc9`), the non-criterion slice `b449057`, the unified
+   criterion `f3ab9c4` (VERSION 492e), and the root-only break + flat
+   criterion family `ee84dcd` (VERSION 493e; the list in the previous
+   revision of this item). The remaining §3.6 commit:
+   `src/Hermite/hermite_integrator.h` (the resolve off-switch:
+   `checkGroupResolve` calls the flag off, `addGroups` starts groups
+   unresolved), `src/Hermite/neighbor.h` (`checkGroupResolve` is the
+   off-switch with the flip bookkeeping kept),
+   `sample/Hermite/ar_interaction.h` (`calcAccPert`: the member-average
+   reference as the only path, the c.m.-point branch removed), this
+   plan (§3.6, items
+   1/1a/8/10/12 records), the lessons entry 2026-12-24 (dormant-branch
+   invariants), and `tools/perturber.py` (docstring); keep the two
+   untracked `docs/*.pdf` out; bump `VERSION` in the same commit
+   (SDAR has no `release.note`). The M2 decision is recorded (§3.6:
+   retained limitation of this change, closed by design by item 12).
 10. **Centre-of-mass step law of resolved groups** (measured on seed 5, §3.5
     *Seed 5 diagnosed*): the Hermite c.m. force of a resolved group is the
     mass-weighted sum of its members' forces, so it carries the inner-orbit
@@ -1180,26 +1426,70 @@ Remaining:
     c.m. position (scratch build) removes 93 % of the c.m. steps in mode 1
     and makes the split representation cheaper than the merged one (5.8e7
     against 1.26e8 AR steps in mode 0 with the same force law), at a 2.9x
-    larger energy error on that seed. Open: (a) decide whether the c.m. force
-    may drop the quadrupole terms — they buy continuity with the members'
-    trajectory at group formation/break and an over-resolved outer orbit;
-    needs the consistency check with the AR internal integration (frame
-    acceleration = mass average of the member accelerations) and the
-    potential bookkeeping (`ForceH4::pot`); (b) the AR controller's
+    larger energy error on that seed. Resolved 2026-12-24 for (a) and (c)
+    by the monopole c.m. force with resolve off (§3.6): the c.m. force
+    drops the quadrupole terms — the gate boundary bounds the monopole
+    error at a merge (in gate scope; distance-split pairs carry the
+    geometric (a_in/r)^2 scale, §3.6 M2 record), so
+    continuity with the members' trajectory buys only an over-resolved
+    outer orbit; the AR-frame reference is the member-average
+    unconditionally (the flag does not enter the AR layer; the c.m.-point
+    branch was found catastrophic and removed, §3.6; the formation
+    adapter now matches the break-side pot convention), and the resolve
+    machinery stays dormant for a future regime. The m0/m1 accuracy-cost
+    confound is
+    settled by that change's 7-seed A/B (the cluster median is re-measured
+    under the monopole default; PeTar inherits the performance fix through
+    the shared Hermite layer). Open remainder, (b): the AR controller's
     asymptotic step for an isolated quadruple depends on the landing cadence
     (3.0e-10 at 0.7 P_in landings against 2.6e-9 at 1.8 P_in, same entry
-    step) — attribute before touching, with item 1a (ii)/(iii); (c) the
-    accuracy/cost confound of the m0/m1 comparison: before any recalibration
-    (item 1) or default flip (item 6), run the boundary-scan population with
-    the c.m. force at the c.m. position in both modes and compare errors and
-    cost — if m1's advantage vanishes, the 0.27 median measures
-    over-resolution, not the representation; this, not the O(N) force per
-    outer-orbit step named in item 1, is the measured cost term of the split
-    representation. PeTar shares this Hermite layer, so (a) is a candidate
-    performance fix for production runs as well (not measured there).
+    step) — attribute before touching, with item 1a (ii)/(iii).
 11. (mooted 2026-12-24: the per-node break check was removed, §3.5
     "Root-only break" — no per-node evaluation, no deep-dissolution or
     cut-point question.)
+12. **Formation-side perturbation gate** (decided 2026-12-25; closes the
+    §3.6 M2 gap — the distance-split wide-binary corner). The legacy's
+    first protection layer, restored in modern form inside the shared
+    state function: a candidate pair is not grouped when a perturber that
+    cannot join the cascade lies beyond r_crit and its tide on the pair's
+    orbit exceeds the boundary family. Design constraints:
+    - *Cascade protection*: perturbers within r_crit of the pair are
+      exempt from the refusal — they enter through the normal cascade
+      (the gate merges the strongly interacting system). Without this
+      exemption three mutually close singles would all be refused and a
+      hard three-body encounter would stay in the Hermite layer — the
+      case the AR exists for.
+    - *One predicate on both sides* (form ⟺ P, break ⟺ ¬P): the
+      condition must be evaluable from the group state too (the group's
+      perturber list gives distances and masses), or the palindrome
+      property the unification bought — and for which the kappa gate
+      was retired — is lost. Evaluate the pair's tide at its apoapsis
+      (worst case over the orbit) so formation is phase-independent and
+      consistent with the break side's root rule at r ≤ apo: no
+      formation/break cycle (the current unified behaviour cycles, §3.6).
+    - *Per-perturber scan, R_c family*: the aggregate R_env cannot
+      separate near-strong (cascade) from far-strong (refuse); scan the
+      members' neighbour lists for the maximum over far perturbers p of
+      (M_p/M_pair)(apo_pair/r_p)³ against R_c(type, N_s) — the gate's
+      R_k normalisation, no new parameter. The exact tide form and the
+      break-side evaluation point are settled at implementation with
+      the palindrome test as the acceptance criterion.
+    - *The refused pair stays Hermite-integrated* (exact pairwise
+      forces) — the legacy behaviour for strongly perturbed candidates
+      (`docs/legacy_group_criteria_notes.md`); the r³ scaling of the
+      tide in apo self-discriminates genuinely tight pairs, which still
+      group under tides (the AR's home turf).
+    Validation matrix: (1) the isolated reproducers t3/q4 (§3.6 M2) —
+    the split-side error should fall from 1e-2 to the Hermite level,
+    cost recorded (the author's concern: Hermite accuracy on the
+    refused wide binary); (2) a close-three-body cascade case — the
+    triple must still form; (3) unit tests — formation brackets
+    re-derived (the "tight pair overrides environment" checks change by
+    design); (4) palindrome tests; (5) the 7-seed cluster A/B against
+    the monopole baselines (/tmp/gs_mono2) — expect the s1/s2 signature
+    to improve and the 3.6× cost to hold; (6) PeTar compile. This is a
+    criterion change in the domain commits f3ab9c4/ee84dcd unified — its
+    own validation cycle, not folded into the §3.6 commit.
 
 ## 11. References
 
@@ -1212,7 +1502,8 @@ Remaining:
 - Code: `src/Hermite/hermite_integrator.h` (`groupedCriterion` ~L537,
   `checkBreak` ~L2168, `checkNewGroup` ~L2258, `adjustGroups` ~L2477,
   `initialIntegration` ~L2588), `src/Hermite/ar_information.h`,
-  `src/Hermite/neighbor.h` (`checkGroupResolve`: groups are always resolved),
+  `src/Hermite/neighbor.h` (`checkGroupResolve`: the §3.6 off-switch —
+  `need_resolve_flag` stays false),
   `src/AR/slow_down.h`, `src/AR/information.h` (`r_break_crit`, N_s =
   32/ds_scale), `src/AR/symplectic_integrator.h`
   (`integrateOneStepEccAutoStep`), `sample/Hermite/hermite.cxx` (options:

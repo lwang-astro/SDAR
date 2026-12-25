@@ -11,7 +11,7 @@ class HermitePerturber(DictNpArrayMix):
         r_min_mass (1D):     nearest neighbor index for each ptcl 
         mass_min (1D):       mimimum mass in neighbors             
         r_neighbor_crit_sq (1D): neighbor radius criterion
-        need_resolve_flag (1D): indicate whether the members need to be resolved for outside 
+        need_resolve_flag (1D): indicate whether the members need to be resolved for outside (constant 0 since 2026-12-24, the section 3.6 off-switch)
         initial_step_flag (1D): indicate whether the time step need to be initialized due to the change of neighbors
         n_neighbor_group (1D): number of group neighbor
         n_neighbor_single (1D): number of single neighbor

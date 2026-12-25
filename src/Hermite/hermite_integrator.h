@@ -947,22 +947,27 @@ namespace H4{
         }
 
         //! check whether group need to resolve
-        /*! @param[in] _n_group: number of groups in index_dt_sorted_group_ to check
+        /*! Off-switch (plan section 3.6): a group is a point mass at its
+          predicted c.m. in the Hermite layer by construction — the AR
+          perturbation layer already reads group perturbers as c.m. point
+          masses (calcAccPert), and the gate boundary R_c bounds the
+          monopole's quadrupole error at a merge (~R_c^{2/3} in gate
+          scope; pairs outside it — distance-split, hyperbolic — carry
+          the geometric (a_in/r)^2 scale instead). No condition is
+          evaluated here; a tidal condition on the root orbit was drafted
+          (same R_c family, the inverse of the break-side root rule) and
+          dropped: it re-decided what the switching logic had already
+          decided. The call stays as the single reintroduction point for
+          a future resolve condition; the resolved paths (member-sum
+          kernels, slowdown write-back) are retained, dormant.
+          @param[in] _n_group: number of groups in index_dt_sorted_group_ to check
          */
         void checkGroupResolve(const int _n_group) {
             if(_n_group==0) return;
-            //AR::SlowDown sd;
             ASSERT(_n_group<=index_dt_sorted_group_.getSize());
             for (int i=0; i<_n_group; i++) {
                 const int k = index_dt_sorted_group_[i];
-                auto& groupk = groups[k];
-                // remove soft perturbation 
-                //sd.initialSlowDownReference(groupk.slowdown.getSlowDownFactorReference(), groupk.slowdown.getSlowDownFactorMax());
-                //const Float pert_out = std::max(0.0, groupk.slowdown.getPertOut()-groupk.perturber.soft_pert_min);
-                //const Float pert_in= groupk.slowdown.getPertIn();
-                //const Float kappa = sd.calcSlowDownFactor(pert_in, pert_out);
-                // calculate non soft perturbation
-                groupk.perturber.checkGroupResolve();
+                groups[k].perturber.checkGroupResolve();
             }
         }
 
@@ -1738,8 +1743,10 @@ namespace H4{
                 std::cerr<<std::endl;
 #endif
 
-                // initial perturber
-                group_new.perturber.need_resolve_flag = true;
+                // initial perturber: a point mass from formation (plan
+                // section 3.6) — the switching decision is the monopole
+                // certificate, so no transient resolved state
+                group_new.perturber.need_resolve_flag = false;
             }
                 
             // modify the sorted_dt array 
@@ -2539,7 +2546,9 @@ namespace H4{
 
             dt_limit_ = step.calcNextDtLimit(time_);
 
-            // slowdown not yet initialized, cannot check
+            // neighbor fields are not computed yet, cannot check; groups
+            // are point masses from formation (addGroups), the off-switch
+            // in checkGroupResolve is idempotent
             // checkGroupResolve(n_init_group_);
             writeBackResolvedGroupAndCreateJParticleList(false);
 

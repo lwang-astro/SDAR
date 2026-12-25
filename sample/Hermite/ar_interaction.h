@@ -172,7 +172,23 @@ public:
     }
 
     //! (Necessary) calculate acceleration from perturber and the perturbation factor for slowdown calculation
-    /*!@param[out] _force: force array to store the calculation results (in acc_pert[3], notice acc_pert may need to reset zero to avoid accummulating old values)
+    /*! The members receive the perturbation relative to the mass-weighted
+      average of the members' perturbations (the member-average reference).
+      The subtracted reference makes the net inner force vanish exactly,
+      Σ m_i a_i ≡ 0: the AR frame must stay inertial — a perturbation with a
+      nonzero member-average pushes the group c.m. with no reaction channel
+      and the inner c.m. drifts in the regularized frame (the invariant
+      class of PeTar's tidal-tensor leak, PeTar lessons 2026-10-06). A
+      c.m.-point reference was tried (2026-12-24, plan section 3.6 bug):
+      its residual net force corrupted the regularization catastrophically;
+      removing the residual mean from it (the PeTar fix pattern) makes it
+      algebraically equal to the member-average, so the two branches
+      collapse into this one (author's choice 2026-12-25: one path, no
+      dormant flag-branch). The reference is computed from the members
+      unconditionally — same convention as PeTar's ar_interaction.hpp
+      (its flag check has been commented out since 2019-03);
+      need_resolve_flag does not enter the AR perturbation layer.
+      @param[out] _force: force array to store the calculation results (in acc_pert[3], notice acc_pert may need to reset zero to avoid accummulating old values)
       @param[in] _particles: member particle array
       @param[in] _n_particle: number of member particles
       @param[in] _particle_cm: center-of-mass particle
@@ -220,123 +236,64 @@ public:
             Float acc_pert_cm[3]={0.0, 0.0, 0.0};
             Float pot_pert_cm=0.0;
             Float mcm = 0.0;
-            if (_perturber.need_resolve_flag) {
-                // calculate component perturbation
-                for (int i=0; i<_n_particle; i++) {
-                    Float* acc_pert = _force[i].acc_pert;
-                    Float& pot_pert = _force[i].pot_pert;
-                    const auto& pi = _particles[i];
-                    acc_pert[0] = acc_pert[1] = acc_pert[2] = Float(0.0);
-                    pot_pert = 0.0;
+            // member-average reference: the members' perturbation relative
+            // to the mass-weighted average (net inner force vanishes exactly)
+            // calculate component perturbation
+            for (int i=0; i<_n_particle; i++) {
+                Float* acc_pert = _force[i].acc_pert;
+                Float& pot_pert = _force[i].pot_pert;
+                const auto& pi = _particles[i];
+                acc_pert[0] = acc_pert[1] = acc_pert[2] = Float(0.0);
+                pot_pert = 0.0;
 
-                    Float xi[3];
-                    xi[0] = pi.pos[0] + xcm[0];
-                    xi[1] = pi.pos[1] + xcm[1];
-                    xi[2] = pi.pos[2] + xcm[2];
+                Float xi[3];
+                xi[0] = pi.pos[0] + xcm[0];
+                xi[1] = pi.pos[1] + xcm[1];
+                xi[2] = pi.pos[2] + xcm[2];
 
-                    for (int j=0; j<n_pert; j++) {
-                        Float dr[3] = {xp[j][0] - xi[0],
-                                       xp[j][1] - xi[1],
-                                       xp[j][2] - xi[2]};
-                        Float r2 = dr[0]*dr[0] + dr[1]*dr[1] + dr[2]*dr[2] + eps_sq;
-                        Float r  = sqrt(r2);
-                        Float r3 = r*r2;
-                        Float gm = gravitational_constant*m[j];
-                        Float gmor3 = gm/r3;
-
-                        acc_pert[0] += gmor3 * dr[0];
-                        acc_pert[1] += gmor3 * dr[1];
-                        acc_pert[2] += gmor3 * dr[2];
-
-                        pot_pert += - gm/r;
-                    }
-
-
-                    acc_pert_cm[0] += pi.mass *acc_pert[0];
-                    acc_pert_cm[1] += pi.mass *acc_pert[1];
-                    acc_pert_cm[2] += pi.mass *acc_pert[2];
-
-                    pot_pert_cm += pi.mass*pot_pert;
-                    mcm += pi.mass;
-                }
-//#ifdef ARC_DEBUG
-//                ASSERT(abs(mcm-_particles_cm.mass)<1e-10);
-//#endif
-                // get cm perturbation
-                acc_pert_cm[0] /= mcm;
-                acc_pert_cm[1] /= mcm;
-                acc_pert_cm[2] /= mcm;
-
-                pot_pert_cm /= mcm;
-
-                // remove cm. perturbation
-                for (int i=0; i<_n_particle; i++) {
-                    Float* acc_pert = _force[i].acc_pert;
-                    Float& pot_pert = _force[i].pot_pert;
-                    acc_pert[0] -= acc_pert_cm[0]; 
-                    acc_pert[1] -= acc_pert_cm[1];        
-                    acc_pert[2] -= acc_pert_cm[2]; 
-
-                    pot_pert -= pot_pert_cm;
-                }
-            }
-            else {
-                // first calculate c.m. acceleration and tidal perturbation
                 for (int j=0; j<n_pert; j++) {
-                    Float dr[3] = {xp[j][0] - xcm[0],
-                                   xp[j][1] - xcm[1],
-                                   xp[j][2] - xcm[2]};
+                    Float dr[3] = {xp[j][0] - xi[0],
+                                   xp[j][1] - xi[1],
+                                   xp[j][2] - xi[2]};
                     Float r2 = dr[0]*dr[0] + dr[1]*dr[1] + dr[2]*dr[2] + eps_sq;
                     Float r  = sqrt(r2);
                     Float r3 = r*r2;
                     Float gm = gravitational_constant*m[j];
                     Float gmor3 = gm/r3;
 
-                    acc_pert_cm[0] += gmor3 * dr[0];
-                    acc_pert_cm[1] += gmor3 * dr[1];
-                    acc_pert_cm[2] += gmor3 * dr[2];
+                    acc_pert[0] += gmor3 * dr[0];
+                    acc_pert[1] += gmor3 * dr[1];
+                    acc_pert[2] += gmor3 * dr[2];
 
-                    pot_pert_cm += - gm/r;
+                    pot_pert += - gm/r;
                 }
 
-                // calculate component perturbation
-                for (int i=0; i<_n_particle; i++) {
-                    Float* acc_pert = _force[i].acc_pert;
-                    Float& pot_pert = _force[i].pot_pert;
-                    const auto& pi = _particles[i];
-                    acc_pert[0] = acc_pert[1] = acc_pert[2] = Float(0.0);
-                    pot_pert = 0.0;
+                acc_pert_cm[0] += pi.mass *acc_pert[0];
+                acc_pert_cm[1] += pi.mass *acc_pert[1];
+                acc_pert_cm[2] += pi.mass *acc_pert[2];
 
-                    Float xi[3];
-                    xi[0] = pi.pos[0] + xcm[0];
-                    xi[1] = pi.pos[1] + xcm[1];
-                    xi[2] = pi.pos[2] + xcm[2];
+                pot_pert_cm += pi.mass*pot_pert;
+                mcm += pi.mass;
+            }
+//#ifdef ARC_DEBUG
+//            ASSERT(abs(mcm-_particles_cm.mass)<1e-10);
+//#endif
+            // get cm perturbation
+            acc_pert_cm[0] /= mcm;
+            acc_pert_cm[1] /= mcm;
+            acc_pert_cm[2] /= mcm;
 
-                    // remove c.m. perturbation acc
-                    acc_pert[0] = -acc_pert_cm[0]; 
-                    acc_pert[1] = -acc_pert_cm[1];        
-                    acc_pert[2] = -acc_pert_cm[2]; 
+            pot_pert_cm /= mcm;
 
-                    pot_pert = - pot_pert_cm;
+            // remove the member-average perturbation (tidal in the frame)
+            for (int i=0; i<_n_particle; i++) {
+                Float* acc_pert = _force[i].acc_pert;
+                Float& pot_pert = _force[i].pot_pert;
+                acc_pert[0] -= acc_pert_cm[0];
+                acc_pert[1] -= acc_pert_cm[1];
+                acc_pert[2] -= acc_pert_cm[2];
 
-                    for (int j=0; j<n_pert; j++) {
-                        Float dr[3] = {xp[j][0] - xi[0],
-                                       xp[j][1] - xi[1],
-                                       xp[j][2] - xi[2]};
-                        Float r2 = dr[0]*dr[0] + dr[1]*dr[1] + dr[2]*dr[2] + eps_sq;
-                        Float r  = sqrt(r2);
-                        Float r3 = r*r2;
-                        Float gm = gravitational_constant*m[j];
-                        Float gmor3 = gm/r3;
-
-                        acc_pert[0] += gmor3 * dr[0];
-                        acc_pert[1] += gmor3 * dr[1];
-                        acc_pert[2] += gmor3 * dr[2];
-
-                        pot_pert += - gm/r;
-                    }
-                }
-
+                pot_pert -= pot_pert_cm;
             }
         }
     }
