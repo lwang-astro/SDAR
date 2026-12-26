@@ -188,6 +188,16 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: ① 耗时或步数归因必须附逐群表(落点数、AR 步数、每次落点步数)和"步进时刻归属"表(谁的 `time_next_` 最小),只凭聚合计数器不下机制结论;② 触发系统不等于代价承担者:先量逐群,再谈机制;③ 机制命名之后再做一个干预实验(只改被指认的那一环,看代价是否消失)——"量级吻合"不等于"实验证实";实验本身要先证明改到了:输出与生产版逐位相同就说明改动路径没有被执行(本例第一次"否定"即由此而来——always-resolve 使 `calcOneGroupCMAccJerkNB` 成为死代码,真正生效的是 `calcOneGroupMemberAccJerkNB`),有效的实验是第一个输出间隔群质心步数 41640 → 3499;④ 插桩取时间差一律用同一时间系(`time_next_[i] - time_`),并确认 `-t` 大于首个输出时刻;⑤ 汇总表只从**已完成**的 run 生成:引用数字前先确认该 run 的 `done`/rc 存在——本例第二次犯同类错误(种子 5 还在跑时引用了它第一输出行的 121 s/68 transitions,完整运行是 727 s/168,计划里的中位数、转换总数、耗时结论全错,审查者重解析后才修正),并行批次要等 `wait` 返回再写记录。(实测链与后续项见 `docs/h4-group-switch-tidal-criterion-plan.md` §3.5 *Seed 5 diagnosed* 与开放项 10。)
 
+---
+
+### 2026-12-26: 【TimeMeasure 的 start/end 不配对让 prof 列打出≈开机时长的负值——加计时器必须审计 start 与 end 之间的每条返回路径】平衡断言已兜底
+
+**Mistake**: 条件展开的孤立运行里 `prof_tot[s]` 列打出 −4.1e7 量级（≈该机器开机秒数 ~450 天），同用例的单极版正常（0.005 s）；受影响战役的耗时只能退回墙钟测量。修复后 A/B 验证：6/6 隔离用例非计时列逐位不变，症状用例（t3 6.5e-5）的 prof_tot 从 −4.10e7 恢复为 0.0082 s。
+
+**Root cause**: `COMM::TimeMeasure` 以 `start(){time-=wtime()}` / `end(){time+=wtime()}` 累计——多调一次没有配对 `end()` 的 `start()`，就把整个单调时钟读数（开机时长）减进累计值。本次共两处失衡：Hermite `integrateGroupsOneStep` 的 `n_group_tot==0` 提前返回（start 在函数头、end 在函数尾），AR `integrateToTime` 的两个 interrupt 提前返回。开局无群的运行（宽初始间距 + 不成组的设计代次：旧判据、方案 1 门）每次组步进调用都踩中第一条路径、中断事件再踩第二条；单极设计 t=0 无条件成组、从不踩中——所以伪影与"设计代次"相关，而非二进制新旧相关，且运行时长越短（远小于开机时长）伪影越显眼。
+
+**Prevention rule**: ① 给代码加 TimeMeasure 插桩时，逐条审计 `start()` 与 `end()` 之间的**每个 return**——多返回路径用双 end 模式（`initialIntegration` 的两条 return 各自配对是对的，`integrateGroupsOneStep` 是反例）；② "prof 列出现开机时长量级的值"就是未配对指纹：负值=多 start，正值=漏 start；物理列不受影响，但计时列污染一切成本对比（计时列的剔除对比方法见 2026-12-22 条）；③ TimeMeasure 现带平衡断言（未配对当场 abort，NDEBUG 下消失）；注意 `AR::Profile::writeBinary` 是 `fwrite(this)` 整体转储、`TimeMeasure` 加成员会改快照布局——该转储 API 目前无调用者（2026-12-26 核实），若将来启用需一并核对。
+
 ## AR Integrator & Time Synchronization
 
 ### 2026-09-13: -m full 断言 `_ds>0` 根因是 live/backup H 评估器公式不一致，而非时间同步逻辑
@@ -747,6 +757,14 @@ t3/q4 里被拒的对交给 Hermite 层——t3 a_in=6.5e-6 直接 abort（dt<dt
 **Root cause**: 全展开的步长切碎发生在“拆开-已展开”状态，由演化后期新形成的致密对触发——短窗口的初始条件里没有这些对，窗口越短成本越被低估；而边界值控制的是“何时合并”，不是“合并前已展开状态的力律”：调高边界只是推迟合并、不消除合并前的已展开窗口，调低边界则过度成组（2026-12-22 网格：1e-7/3e-7 处 888/1388s）。力律的成本要用力律修（单极/条件切换），边界修不动。
 
 **Prevention rule**: ① 表示层的成本裁决必须包含生产窗口（至少 10× 验证窗口长度）——短窗口的初始 IC 不含后期形成的构型；② “修改边界值”不能作为力律成本的修复手段——先问成本产生在哪个状态（拆开/合并、已展开/未展开），修那个状态的力律；③ 单种子超时是硬裁决（不像误差受混沌影响）：设计对比里“能否在限定时间内完成”优先于误差比较。
+
+### 2026-12-26: 【星团 AR 容差 `-e` 扫描先核对控制跑的 .par——默认是 1e-10；`-e >= 1e-4` 时容差完全不活跃，阶梯逐位相同】
+
+**Mistake**: 设计 item 1a step B 的 eta 扫描时，按任务描述假定"星团默认 `-e` = 1e-4"，把 1e-4/2.5e-3/1e-2 当作扫描阶梯、以为 1e-4 是默认点（计划用它"补条件展开 s7 默认格"）；实际控制跑 `/tmp/gs_opt3/t05_ctl/gate3_s5` 的 `input.dat.par`/`out.err` 写的是 `e = 1e-10`（二进制默认），边界是 `group-switch-rc-bb = 3e-6`（不是清单里的 1e-6；cd7b674 已改名为 `--group-switch-tide-bb`）。更要命：1e-4/2.5e-3/1e-2 三个 run **逐位相同**（seed 7 全 33 行；seed 5 到 t=0.242 前逐位一致）——容差在这一段根本没激活，阶梯本身没有诊断力。
+
+**Root cause**: `-e`（`energy_error_relative_max`）是**拒绝门限**而不是步长设定量：只有每步控制误差 `control_error_ctrl > energy_error_rel_max` 才缩 ds（`src/AR/symplectic_integrator.h:3865`）；自动 ds 估计的逐步控制误差本来 <1e-4，故 e >= 1e-4 时控制器从不触发（三次 run 同一轨迹、墙钟也相同）；收紧到默认的 1e-10 才激活（AR 步数多 2.3-8.7×），而平滑漂移率只变 0.8-3.8×——drift 是结构性（逐时间）而非控制器噪声（逐 AR 步）。
+
+**Prevention rule**: ① 扫描前必须读控制跑的 `.par`/`.out.err` 核对 `F e` 与边界选项的实际值（改名后的选项名也以此为准），控制标志优先于任务清单的假设；② 设计 AR `-e` 阶梯前先做两点预检（如 1e-4 vs 1e-2）：若输出逐位相同说明容差未激活，阶梯无意义——应改以实际默认 1e-10 为锚点；③ 报告容差扫描时同时给 `dE/dt` 与 `dE/AR-step`：本战役 dE/dt 跨 1e-10→1e-2 只变 0.8-3.8×、AR 步数变 2.3-8.7×（dE/AR-step 反而 7-9× 大），据此判结构性；④ 松容差下多出来的是离散被接受的误差偏移（seed 5 t≈0.258：1e-4 瞬态 1.25e-3 后回落到 3.5e-5；2.5e-3/1e-2 永久 ~7e-2 平台），别与平滑漂移混报。
 
 ---
 ## Documentation & Units

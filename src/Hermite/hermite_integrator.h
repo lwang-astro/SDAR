@@ -2870,7 +2870,13 @@ namespace H4{
 
             // integrate groups loop 
             const int n_group_tot = index_dt_sorted_group_.getSize();
-            if (n_group_tot==0) return;
+            if (n_group_tot==0) {
+#ifdef SDAR_TIME_MEASURE
+                profile.prof_hermite_group.end();
+                profile.prof_tot.end();
+#endif
+                return;
+            }
             //std::cout<<"n_group: "<<n_group_tot<<std::endl;
             //const int i_start = interrupt_group_dt_sorted_group_index_>=0 ? interrupt_group_dt_sorted_group_index_ : 0;
             int interrupt_index_dt_group_list[n_group_tot];

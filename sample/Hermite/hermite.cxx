@@ -121,7 +121,7 @@ public:
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
         , group_switch_tide_sb (input_par_store, 3.0e-7,             "group-switch-tide-sb",  "tidal-strength boundary of single-binary triples at the reference substep number N_s = 32 (BTLogH paper)")
-        , group_switch_tide_bb (input_par_store, 3.0e-6,             "group-switch-tide-bb",  "tidal-strength boundary of binary-binary (and higher-order) candidates at N_s = 32 (production-regime scan; the paper value 1.6e-3 holds in the paper-cap regime)")
+        , group_switch_tide_bb (input_par_store, 1.0e-6,             "group-switch-tide-bb",  "tidal-strength boundary of binary-binary (and higher-order) candidates at N_s = 32 (2026-12-25 conditional-resolve grid valley; the paper value 1.6e-3 holds in the paper-cap regime)")
         , group_switch_tide_slope(input_par_store, 4.0,              "group-switch-tide-slope", "log-log slope of the boundary in N_s: boundary = boundary(32)*(N_s/32)^(-slope); the H4 error does not depend on the substep number while the BTLogH error does, so one scale factor carries the resolution dependence")
 #endif
 #ifdef AR_ECC_AUTO_STEP

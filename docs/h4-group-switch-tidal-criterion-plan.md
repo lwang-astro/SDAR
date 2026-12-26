@@ -1531,7 +1531,7 @@ Remaining:
     ADOPTED** -- the conditional resolve is the production behavior and the
     driver default moves to rc_bb = 1e-6 (the 2026-12-25 grid's valley;
     the committed design's 3e-6 default gave 0.572 under attempt 2 against
-    0.287 at 1e-6).
+    0.287 at 1e-6; default applied 2026-12-26, 496e).
     *Attempt 3 evaluation, 2026-12-25 — always-resolve + a raised boundary
     (the author's option 3): rejected by the production-window evidence.*
     The premise — merging the strongly interacting B-B pairs removes the

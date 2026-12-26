@@ -3197,6 +3197,9 @@ namespace AR {
                                     Float dt = _time_end - time_;
                                     time_ += dt;
 
+#ifdef SDAR_TIME_MEASURE
+                                    profile.prof_tot.end();
+#endif
                                     return bin_interrupt;
                                 }
 
@@ -3294,6 +3297,9 @@ namespace AR {
 
                                         time_ += dt;
 
+#ifdef SDAR_TIME_MEASURE
+                                        profile.prof_tot.end();
+#endif
                                         return bin_interrupt;
                                     }
                                     // if only two particles have mass, switch off auto ds adjustment
