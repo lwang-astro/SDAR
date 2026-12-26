@@ -681,7 +681,7 @@ The tidal-strength group-switch campaign (from 2026-12-17): criterion design and
 
 **Root cause**: 只盯着被问到的那几行做"最小改动"，没有先列出该特性的全部标识符再决定去留；加字段时没有对照同类里已有字段的写法。
 
-**Prevention rule**: ① 判定某样东西是测试/诊断用途后，先 grep 出它的全部标识符（manager 字段、类型、成员、访问器、驱动选项、测试与 Makefile、脚本里的选项与预期模型（边界函数、`expect` 字段）、文档），逐个删除或全部一致地门控——"只整段打印的类型"一律不进类；② 能被生产参数复现的测试开关是冗余的：强制拆分/合并 = `--group-switch-rc-sb/bb 1e30`（门对一切候选否决）/ `1e-30`（一切放行），与原 `--group-switch-r2 2/1` 在 seed-6 窗口逐位相同；③ 新增成员照抄所在类的既有写法（本文件：声明 + 构造函数初始化列表，`#ifdef` 分段与声明顺序一致，`print()` 一行一个参数），注释只写机制、不写版本号和修改日期；搬完后在 PeTar 的组合旗标集（`AR_G_FUNC_BTLOGH` + `ADJUST_GROUP_PRINT`）下用 `-Wall -fsyntax-only` 编一遍查 `-Wreorder`（本次初始化列表顺序写反，到 review 才发现）；④ 验证：重建"清理前"源码（HEAD + 保存的 diff 打补丁）与清理后分别在生产旗标集和调试旗标集下跑同一窗口，物理列逐位相同（本次两组均逐位相同）；单元测试 137/137（double 与 MPFR，调试宏已从测试构建移除）。
+**Prevention rule**: ① 判定某样东西是测试/诊断用途后，先 grep 出它的全部标识符（manager 字段、类型、成员、访问器、驱动选项、测试与 Makefile、脚本里的选项与预期模型（边界函数、`expect` 字段）、文档），逐个删除或全部一致地门控——"只整段打印的类型"一律不进类；② 能被生产参数复现的测试开关是冗余的：强制拆分/合并 = `--group-switch-rc-sb/bb 1e30`（门对一切候选否决）/ `1e-30`（一切放行），与原 `--group-switch-r2 2/1` 在 seed-6 窗口逐位相同；③ 新增成员照抄所在类的既有写法（本文件：声明 + 构造函数初始化列表，`#ifdef` 分段与声明顺序一致，`print()` 一行一个参数），注释只写机制、不写版本号和修改日期（4 天后在 IOParams help 文本上重犯——见 Documentation & Units 2026-12-26 条；该规则已升级为 `AGENTS.md` → Key Conventions 的硬规则）；搬完后在 PeTar 的组合旗标集（`AR_G_FUNC_BTLOGH` + `ADJUST_GROUP_PRINT`）下用 `-Wall -fsyntax-only` 编一遍查 `-Wreorder`（本次初始化列表顺序写反，到 review 才发现）；④ 验证：重建"清理前"源码（HEAD + 保存的 diff 打补丁）与清理后分别在生产旗标集和调试旗标集下跑同一窗口，物理列逐位相同（本次两组均逐位相同）；单元测试 137/137（double 与 MPFR，调试宏已从测试构建移除）。
 
 ### 2026-12-21: 【两个判据串联否决=冗余——合并按“管辖域”划分，每个候选恰好一个裁判】慢化规则管配对与纯二元，潮汐门管层级
 
@@ -784,6 +784,14 @@ t3/q4 里被拒的对交给 Hermite 层——t3 a_in=6.5e-6 直接 abort（dt<dt
 **Root cause**: 把"归档"误读为"在 plan 里把条目标记 closed 并留档",而规则的语义是**内容搬家**:完成记录的唯一合法居所是 lessons(预防/错误形状)或 owning reference note(机制/实现形状),plan 侧只剩指针。"closed 但留在 plan"既违反单一权威位置,又让常读文件持续膨胀。
 
 **Prevention rule**: 关闭 plan 条目的动作序列:(1) 内容判形——Mistake/Root cause/Prevention 形状 → lessons;机制/实现/验证记录形状 → owning reference note;(2) 蒸馏完成、交叉引用补齐后,plan 中该条目至多保留一行指针(目标 note 路径+节号);(3) 不创建/不维护 "Closed items" 记录区。自查:归档 diff 里 plan 的净变化应接近"删多增一"。
+
+### 2026-12-26: IOParams help 文本是给用户的引导——首段短名、`;` 只作换行、不写日期与补丁叙事
+
+**Mistake**: 2026-12-15～12-26 的新选项 help 文本连续越界（`hermite.cxx` 的 `--group-switch-tide-sb/-bb/-slope`、`--ecc-auto-step*`，`ar.cxx` 的 `--ecc-auto-step*`）：9 个选项里 7 行超过 100 列，最宽 166 列（12-25 构建实测 `--ecc-auto-step` 156 列、`--group-switch-rc-sb` 146 列、slope 续行 166 列），首段 33～126 字符；2026-06 的原始写法首段 20～60 字符、整行 ≤ 103 列。两类具体错误：① `;` 被当句内标点写进括号——`--group-switch-tide-bb` 的 `(2026-12-25 conditional-resolve grid valley; the paper value 1.6e-3 holds in the paper-cap regime)`，而 `IOParams::printHelp` 在每个 `;` 处断行、`print()` 只取首段，结果 `-h` 在括号中间断开（实测 `…(production-regime scan: 3e-06`，括号不闭合）；② 文本夹带开发过程——日期、扫描代号（conditional-resolve grid valley）、slope 选项 166 列的设计论证续行。这是 Group Switching Criterion 2026-12-21 条 Prevention ③（注释只写机制、不写版本号和修改日期）四天后的同类再犯。
+
+**Root cause**: ① 把 `description` 当普通字符串写，没有对照 `io.h` 的解析规则；② 把 help 当成记录设计依据的地方——它是面向用户的引导，用户要的是“这个选项做什么、怎么选”；③ 既有规则只躺在 lessons 里、且藏在标题无关的条目下，不在编辑时的读取路径上，也没有检查——记过不等于不会再犯（配置层的教训见 PeTar lessons Configuration Hygiene 2026-12-26 条）。
+
+**Prevention rule**: ① 规则已升级为 `AGENTS.md` → Key Conventions 的硬规则（照抄相邻定义；首段短名、每段 < 60 字符、`;` 只作换行、逐项一行；不写日期/版本/补丁叙事）；改选项文本后跑 `<binary> -h | awk 'length > 100 && (/^ *--?[a-zA-Z]/ || /^ {30}/)'`，确认自己改的选项不在输出里。② 估行宽：长键首行文字从第 31 列起、续行缩进 32 列；一字符短键从第 11 列起、续行缩进 8 列——按长键算。③ 从 help 里删掉的设计依据（如 bb 门槛与论文值 1.6e-3 的适用域）落到 owning reference note，不随精简丢失。④ 规则只约束新增或修改的文本；存量超宽行（`-c`、`--n-neighbor-max`、`--r-group`、`--reverse-at`、`--time-error`）不在无关改动里顺手重排。
 
 ---
 ## Python Tools

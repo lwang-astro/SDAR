@@ -48,6 +48,9 @@ See `sample/AR/` and `sample/Hermite/` for concrete instantiation patterns.
 - **Binary + ASCII I/O**: All data classes implement both `writeBinary`/`readBinary` and column-formatted ASCII output.
 - **`Float` type**: Aliased in `src/Common/Float.h` — defaults to `double`, optionally `mpfr::mpreal`.
 - **Python tools**: Post-processing package in `tools/`. Install with `make -C tools`, then `import sdar`. See `sample/data_analysis.ipynb` for usage patterns.
+- **Match the surrounding code**: before adding or changing a definition, read the definitions next to it and copy their form — alignment, naming, capitalization, comment voice. Import no style from elsewhere and reformat no untouched lines.
+- **IOParams help text — format** (`src/Common/io.h`): `description` is cut at every `;`; each segment is one `-h` line, and the value-echo line (`print()`) shows the first segment only. So the first segment is a short stand-alone name, every segment stays under 60 characters, `;` is used only as that line break (never as sentence punctuation), and listed choices get one segment each (`; 0: off; 1: on`). Check: `<binary> -h | awk 'length > 100 && (/^ *--?[a-zA-Z]/ || /^ {30}/)'`.
+- **IOParams help text — content**: it guides users. Plain, concise, and stable — what the option does and how to choose it; no dates, version or commit references, or change narrative (why a default moved, what a test found). Those belong in the commit message or a reference note.
 
 ## Running Integrations
 
@@ -62,7 +65,7 @@ After each non-trivial task (integrator change, bug fix, simulation debugging, w
 1. **Reflect**: did anything go wrong? A mistake, a misleading assumption, a silent failure, a confusing error message?
 2. **If yes**: append the finding directly to [.github/skills/sdar-fewbody-integration/assets/lessons-learned.md](.github/skills/sdar-fewbody-integration/assets/lessons-learned.md) under the appropriate category, with **Mistake** / **Root cause** / **Prevention rule**, matching the entry style already present. Before appending, grep the index (`grep -n '^### ' <lessons file>`) for a similar existing entry — extend/update that entry instead of appending a near-duplicate; place new entries chronologically inside the correct category and keep the file's Categories list in sync (it is the retrieval path once the file grows). **Title each entry `### <date>: <one-line rule>`** so that `grep -n '^### ' lessons-learned.md` is a complete index — do not split the file into per-lesson files (split trigger is in the maintenance doc below). Do not delegate this.
 3. **If no**: no action needed.
-4. **Periodically**: review entries and promote well-validated patterns into `SKILL.md` as hard rules.
+4. **Periodically**: review entries and promote well-validated patterns into `SKILL.md` as hard rules. **Promote at once** when a prevention rule must steer routine writing (code style, comments, help text) — a rule left only in this file is not read at edit time and did not stop a repeat within four days (2026-12-21 → 2026-12-25).
 
 Lessons rooted in SDAR code (`src/`, `sample/AR`, `sample/Hermite`, `tools/`) belong here — even when discovered inside a PeTar session.
 

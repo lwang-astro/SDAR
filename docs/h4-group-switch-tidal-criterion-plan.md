@@ -1371,6 +1371,30 @@ Remaining:
    acceptance rule after one reduction (6.2e5 redone steps above the
    tolerance in 2.4 time units, median 2.1 ×, 99% 21 ×, max 377 ×; see
    `docs/ar-controller-roundoff-floor_notes.md` §6).
+   Attribution status (2026-12-26, three steps against the t = 0.5 window;
+   artifacts `/tmp/gs_item1`): the error band is a SMOOTH secular drift —
+   linear in time (R² 0.77–0.99), uncorrelated with group transitions
+   (top-increment intervals carry average event counts, merge ≡ 0; mono s5
+   vs conditional s5 transitions 1310 vs 1295 — the 6× design gap is a
+   drift-RATE difference of one mechanism, not event-driven), bookkeeping
+   clean (`dE_intr = dE_mod = 0`, |`dE_cum`| ≤ 3.1e-13), and the slowdown
+   gauge tracks the total (r ≈ 1.0). Not controller noise: `-e` is a
+   rejection threshold, inactive at ≥1e-4 (bitwise-identical ladder), and
+   1e-10 → 1e-4 changes dE/dt only 0.8–3.8× while AR steps change
+   2.3–8.7×. Not the Hermite block-step ceiling: group c.m. steps sit
+   ~3700× below the cap (the tick cadence set by the deepest AR group
+   re-lands every group, mean dt_cm ≈ 2.1e-6), ~60% of singles at the cap
+   at the final instant, yet the dE/dt exponent vs dt_max ≈ 0 (measured
+   −0.08 / +0.02 across p = 6/7/8; Hermite truncation predicts 4, landing
+   cadence 1); cost tracks AR_step, not H4 steps. Per-event injection
+   rejected (|dE|/transition differs 6× between designs with matched
+   transition counts; interval regression R² ≤ 0.19, slopes negative).
+   Remaining suspect: an AR/slowdown formulation-level, step-size-
+   independent truncation; discriminating experiments queued — a `ds_scale`
+   scan and an isolated single-group long integration without transitions
+   (pure AR, sd-gauge monitored). Loose-eta acceptance excursions (1e-4:
+   1.25e-3 transient at t ≈ 0.258 recovering to 3.5e-5; ≥2.5e-3: permanent
+   ~7e-2 plateau) are the separate (iii) channel.
 1b. **`adaptive ds below time resolution` abort**: root-caused and fixed
    2026-12-18, commit `c61cdc9` (round-off floor of the step controller
    energy monitor) — mechanism in

@@ -95,7 +95,7 @@ public:
         , time_zero           (input_par_store, 0.0,                "time-start",           "initial physical time")
         , time_end            (input_par_store, 1.0,                "t",                    "ending physical time ")
         , reverse_at          (input_par_store, -1.0,               "reverse-at",           "physical time to negate all velocities in memory (palindrome/time-symmetry test); <0: off")
-        , r_group             (input_par_store, 1e-3,               "r-group",                    "distance criterion (group radius) reference for switching AR and Hermite;  the final radius is scaled by max(1,(mass/<mass>)^(1/3))")
+        , r_group             (input_par_store, 1e-3,               "r-group",                    "group radius reference for the AR/Hermite switch; final radius = r_group * max(1,(mass/<mass>)^(1/3))")
         , r_neighbor_over_group(input_par_store, 2.0,                "r-neighbor-over-group", "coefficient to compute neighbor radius from group radius")
         , eta_4th             (input_par_store, 0.1,                "eta-4th",              "time step coefficient for 4th order")
         , eta_2nd             (input_par_store, 0.001,              "eta-2nd",              "time step coefficient for 2nd order")
@@ -120,9 +120,9 @@ public:
         , g_func_option      (input_par_store, 0,                  "g-func",          "time transformation (g) function mode;  0: standard LogH - sum of all pair potentials;  1: " AR_G_FUNC_METHOD_NAME AR_G_FUNC_AUTO_DESC)
 #endif
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
-        , group_switch_tide_sb (input_par_store, 3.0e-7,             "group-switch-tide-sb",  "tidal-strength boundary of single-binary triples at the reference substep number N_s = 32 (BTLogH paper)")
-        , group_switch_tide_bb (input_par_store, 1.0e-6,             "group-switch-tide-bb",  "tidal-strength boundary of binary-binary (and higher-order) candidates at N_s = 32 (2026-12-25 conditional-resolve grid valley; the paper value 1.6e-3 holds in the paper-cap regime)")
-        , group_switch_tide_slope(input_par_store, 4.0,              "group-switch-tide-slope", "log-log slope of the boundary in N_s: boundary = boundary(32)*(N_s/32)^(-slope); the H4 error does not depend on the substep number while the BTLogH error does, so one scale factor carries the resolution dependence")
+        , group_switch_tide_sb (input_par_store, 3.0e-7,             "group-switch-tide-sb",  "tide boundary for single-binary triples; also the root-rule boundary (any candidate type); applies at ds-scale = 1")
+        , group_switch_tide_bb (input_par_store, 1.0e-6,             "group-switch-tide-bb",  "tide boundary for binary-binary and higher-order candidates; applies at ds-scale = 1; with the paper's block-step convention use 1.6e-3")
+        , group_switch_tide_slope(input_par_store, 4.0,              "group-switch-tide-slope", "log-log slope of the tide boundary vs the AR substep number; the runtime boundary = value * ds-scale^slope; compensates the BTLogH error vs substep number")
 #endif
 #ifdef AR_ECC_AUTO_STEP
         , ecc_auto_step      (input_par_store, 0,                  "ecc-auto-step",    "ecc-auto-step (BTLogH only): subdivision factor for AR steps whose span meets a leaf pericenter corridor;  0 or 1: off","requires --g-func 1")
