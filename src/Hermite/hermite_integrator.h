@@ -55,7 +55,7 @@ namespace H4{
         // the legacy distance + slowdown (kappa) rule and the mode switch are retired
         // (reproduce the legacy rule from the git history, e.g. 4371574)
         Float group_switch_tide_sb; ///> tidal-strength boundary of single-binary candidates at the reference substep count N_s = 32 (BTLogH paper)
-        Float group_switch_tide_bb; ///> tidal-strength boundary of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; the paper value 1.6e-3 holds in the paper-cap regime, see docs/h4-group-switch-tidal-criterion-plan.md)
+        Float group_switch_tide_bb; ///> tidal-strength boundary of binary-binary and higher-order candidates at N_s = 32 (the paper's step convention uses 1.6e-3)
         Float group_switch_tide_slope; ///> log-log slope of the boundary in N_s (groupSwitchTide)
 
         HermiteManager(): reinitialize_step_dm_criterion(0.0), reinitialize_step_de_criterion(0.0), n_neighbor_max(300), interaction(), step()
