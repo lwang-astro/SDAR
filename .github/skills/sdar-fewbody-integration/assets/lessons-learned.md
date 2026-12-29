@@ -198,6 +198,26 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Prevention rule**: ① 给代码加 TimeMeasure 插桩时，逐条审计 `start()` 与 `end()` 之间的**每个 return**——多返回路径用双 end 模式（`initialIntegration` 的两条 return 各自配对是对的，`integrateGroupsOneStep` 是反例）；② "prof 列出现开机时长量级的值"就是未配对指纹：负值=多 start，正值=漏 start；物理列不受影响，但计时列污染一切成本对比（计时列的剔除对比方法见 2026-12-22 条）；③ TimeMeasure 现带平衡断言（未配对当场 abort，NDEBUG 下消失）；注意 `AR::Profile::writeBinary` 是 `fwrite(this)` 整体转储、`TimeMeasure` 加成员会改快照布局——该转储 API 目前无调用者（2026-12-26 核实），若将来启用需一并核对。
 
+---
+
+### 2026-12-29: 输出表的 `dE`/`dE_SD` 列是绝对能量差——当相对误差用会错标定，一律从 `Etot` 列重算
+
+**Mistake**: step-D 孤立探针分析把打印列 `dE`、`dE_SD` 直接当相对误差曲线；它们是绝对能量差（`Etot − Etot_ref`）。本次被一致性检验拦下（重算列与打印列对照），未产生错误结论。
+
+**Root cause**: 列名 `dE` 语义是"能量差"而非"相对误差"；跨运行比较速率时（孤立用例 vs 星团的 |Etot| 标度不同），绝对/相对混用会错位。
+
+**Prevention rule**: 误差曲线一律从 `Etot`（及 `Etot_SD`）列重算 |Etot(row) − Etot(0)|/|Etot(0)|；打印的 `dE*` 列只作交叉验证（应等于未归一的差）。
+
+---
+
+### 2026-12-29: 归因结论必须标注适用域——从孤立单元外推到星团的“截断伪装”推断被直接测试否定
+
+**Mistake**: eta_4th 孤立阶梯证明孤立 q4 单元漂移 ∝ eta⁴ 后，我在 plan 收口段把该标度外推到星团（“星团每次着陆注入 ~5e-11 是质心步截断的伪装”）。同日的星团长窗 eta 双臂直接否定：星团带 eta 平坦（s2 3.3e-5→3.6e-5、s7 1.4e-5→2.6e-5）——孤立律不迁移。
+
+**Root cause**: 孤立单元回答的是“该单元的机制”；星团带是多机制混合（着陆/转换/changeover 级的 eta 无关通道），在星团上没有直接 eta 测试前，外推只是推断——我却把它写成了结论。
+
+**Prevention rule**: 跨系统的机制结论必须标注适用域（“孤立单元”/“星团”），且在被断言的系统上直接验证前只能写成推断；收口文档里“X 是 Y 的伪装”式的等价断言必须随后续实验复核。
+
 ## AR Integrator & Time Synchronization
 
 ### 2026-09-13: -m full 断言 `_ds>0` 根因是 live/backup H 评估器公式不一致，而非时间同步逻辑
