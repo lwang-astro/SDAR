@@ -89,7 +89,7 @@ The Hermite integrator combines:
 
 Groups are formed via `-r-group` (group detection radius) and `-r-neighbor-over-group`,
 and their membership additionally follows the tidal-strength criterion
-(`--group-switch-rc-*` row below; mechanism: `docs/legacy_group_criteria_notes.md`).
+(`--group-switch-tide-*` row below; mechanism: `docs/legacy_group_criteria_notes.md`).
 Particles within a group are integrated with AR; inter-group and single-particle forces
 use the Hermite scheme.
 
@@ -204,7 +204,7 @@ Other tunables — `-o`, `-r`, `-k`, `-i`, `--ds-scale`, `--dt-min`, `--slowdown
 | `-G` | float | Gravitational constant — see Gate 3; must match the unit system | 1.0 (Henon) |
 | `-e` | float | Relative energy error limit for AR | 1e-10 |
 | `--g-func` | int | g-function mode, `hermite.btlogh` build only: 0 = standard LogH (default, bit-identical to the plain build), 1 = BTLogH, 2 = auto (rejected for BTLogH) | 0 |
-| `--group-switch-rc-sb` / `-bb` / `-slope` | float | tidal-strength membership criterion (always on since 2026-12-23, no mode switch): a candidate with a bound component and a bound outer orbit (hierarchical or orbit-crossing) merges only above the boundary R_c = base·(N_s/32)^(-slope), with `rc-sb` 3e-7 (single-binary), `rc-bb` 3e-6 (binary-binary and higher order; production-regime scan 2026-12-22), `slope` 4; out of the gate's scope (plain pairs, penetrating flybys, LogH groups) the root rule R_env = pert_out·d³/(m1+m2) < R_c(S-B) applies — one rule, no slowdown (kappa) term; the legacy distance + slowdown rule is reproduced from the git history (e.g. 4371574) — mechanism: `docs/legacy_group_criteria_notes.md` (gate section); open items: `docs/h4-group-switch-tidal-criterion-plan.md` | 3e-7 / 3e-6 / 4 |
+| `--group-switch-tide-sb` / `-bb` / `-slope` | float | tidal-strength membership criterion (always on since 2026-12-23, no mode switch): a candidate with a bound component and a bound outer orbit (hierarchical or orbit-crossing) merges only above the boundary R_c = base·(N_s/32)^(-slope), with `tide-sb` 3e-7 (single-binary), `tide-bb` 1e-6 (binary-binary and higher order; conditional-resolve calibration, confirmed in the production window), `slope` 0 (no ds-scale scaling); out of the gate's scope (plain pairs, penetrating flybys, LogH groups) the root rule R_env = pert_out·d³/(m1+m2) < R_c(S-B) applies — one rule, no slowdown (kappa) term; the legacy distance + slowdown rule is reproduced from the git history (e.g. 4371574) — mechanism: `docs/legacy_group_criteria_notes.md` (gate section); measured behavior and limitations: `docs/h4-group-switch-criterion_notes.md` | 3e-7 / 1e-6 / 0 |
 | `--ecc-auto-step` | int | n_sub substeps near a leaf pericenter (BTLogH build, needs `--g-func 1`) — see `docs/ecc-auto-step_notes.md` | 0 (off) |
 | `--reverse-at` | float | physical time to negate all velocities in memory (palindrome test) | off |
 

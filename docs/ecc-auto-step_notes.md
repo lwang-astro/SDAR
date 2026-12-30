@@ -196,10 +196,17 @@ of ±2–3×); the window and quiet-run conclusions are mechanism-level.
   wider $\Delta E$; lowering $e_{\rm thr}$ helps at a cost that follows the
   gated fraction.
 - Wired into `sample/Hermite/hermite.cxx` 2026-12-17 (`--ecc-auto-step`,
-  `-e`, `-de`; default off as in `ar.cxx`); not wired into PeTar: its AR
-  groups carry the manager fields with the default (off). The interaction
-  with the slowdown factor ($\kappa>1$) is measured in the Hermite driver by
-  TS4 (f, i) of `docs/h4-group-switch-tidal-criterion-plan.md`.
+  `-e`, `-de`; default off as in `ar.cxx`); wired into PeTar 2026-12-29 as
+  `--btlogh-ecc-auto-step/-e/-de` (default off). Hermite-driver record
+  (2026-12-30): the $\kappa>1$ combination remains unmeasured — at
+  $\kappa_{\rm ref}$ = 1e-6 the KL test case is in the strong-tide regime
+  ($\kappa$ = 1 for both inner binaries; a genuine $\kappa>1$ test needs a
+  weaker tide or a smaller $\kappa_{\rm ref}$, e.g. the ts4g system); with
+  root factor 1 the option gives no gain (KL quadruple merged at S128:
+  0.164 -> 0.180 at x1.8 AR steps) and it never arms on the cluster
+  population (inner e peaks 0.75–0.88 < $e_{\rm thr}$ 0.99; on ≡ off
+  bitwise) — the default stays off; record in
+  `docs/h4-group-switch-criterion_notes.md` §3.
 - Step counts in the logs exclude the substeps.
 - BTLogH restart dumps written by binaries built before the feature are
   unreadable (manager layout).

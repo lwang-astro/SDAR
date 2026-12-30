@@ -91,11 +91,12 @@ criterion is always on, the `--group-switch` mode option and the slowdown
 (kappa) ratio are retired — the legacy distance + slowdown rule of the sections
 above is reproduced from the git history (e.g. commit 4371574, build with the
 flags of the binary-scenario-map; the bench tool takes it as `--legacy-binary`).
-The parameters live in `HermiteManager` (`group_switch_rc_sb`,
-`group_switch_rc_bb`, `group_switch_rc_slope`): they appear in the startup
-summary and in no binary dump or output column. The measurement history and
-the open questions are in the
-[h4-group-switch plan](h4-group-switch-tidal-criterion-plan.md).
+The parameters live in `HermiteManager` (`group_switch_tide_sb`,
+`group_switch_tide_bb`, `group_switch_tide_slope`): they appear in the startup
+summary and in no binary dump or output column. The measured behavior and
+the retained limitations are in the
+[h4-group-switch criterion notes](h4-group-switch-criterion_notes.md) (the
+campaign plan is retired; its history is in git).
 
 Within its scope the gate is the condition for candidates with a bound
 component, evaluated inside `groupedCriterion`
@@ -133,20 +134,24 @@ of stacking, 2026-12-21):
    (`HermiteManager::groupSwitchTide`; slope 4 reproduces the paper's
    binary–binary crossing 1.6e-3 → 5e-6 from `N_s` = 32 to 128, since the H4
    error does not depend on the substep number while the BTLogH error does;
-   at the production default `ds_scale` = 1 the boundary is the base value):
-   `--group-switch-rc-sb` 3e-7, `--group-switch-rc-bb` 3e-6 (binary–binary
-   boundary; renamed 2026-12-25 to `--group-switch-tide-sb/bb`: the old
-   names read like the cluster core radius, which Rc also means in the
-   literature
-   and higher-order; the production-regime scan of 2026-12-22 -- see
-   `docs/h4-group-switch-tidal-criterion-plan.md` item 1 -- moved the default
-   from the paper's 1.6e-3, which over-splits under the production stepper:
+   the default slope is 0 — the measured production-regime gain is
+   1.3–4x, not 16x — so the boundary is the base value at any
+   `ds_scale`): `--group-switch-tide-sb` 3e-7, `--group-switch-tide-bb` 1e-6
+   (binary–binary and higher-order boundary; before the 2026-12-25 rename
+   the names were `--group-switch-rc-sb/bb`, which read like the cluster
+   core radius, which Rc also means in the literature; the production-regime
+   scan of 2026-12-22 -- see
+   `docs/h4-group-switch-criterion_notes.md` §3 -- moved the default from
+   the paper's 1.6e-3, which over-splits under the production stepper:
    with the block step size the paper's re-start noise is absent and the
-   merged representation wins down to a much lower tide). Merging is the preferred side near and below the
-   boundary: a merged group that turns out under-resolved is corrected by
-   the AR energy threshold (the step controller shrinks ds, which lowers
-   `R_c` through the scale factor), while the split side cannot improve with
-   any step size. Merged iff `R_min > R_c`. History — the tables of the first
+   merged representation wins down to a much lower tide; the
+   conditional-resolve calibration of 2026-12-26 then set 1e-6, confirmed
+   at t = 0.5 on 2026-12-30). Merging is the preferred
+   side near and below the boundary: a merged group that turns out
+   under-resolved is corrected by the AR energy threshold (the step
+   controller shrinks ds, which lowers `R_c` through the scale factor only
+   at a positive slope), while the split side cannot improve with any
+   step size. Merged iff `R_min > R_c`. History — the tables of the first
    version (three entries per type plus eccentricity factors, replaced
    2026-12-21; lessons-learned 2026-12-21): single–binary
    (`--group-switch-rc-sb32/64/128`):
@@ -184,7 +189,8 @@ of stacking, 2026-12-21):
    P_out) give merged 1e-6 … 6e-6 at the default `-e` 1e-10 against split
    4e-5 … 7e-3 for `e_in` = 0.9 (3.3e-7 for `e_in` = 0). The entries are
    therefore valid only for the paper-cap regime; the recalibration of the
-   boundary in the production regime is an open item of the plan (with the
+   boundary in the production regime is recorded in
+   `docs/h4-group-switch-criterion_notes.md` §3 (with the
    paper boundary the same N = 500 window gives max |dE/E0| 1.0e-6 … 1.9e-5
    in 6 of 7 seeds).
 3. **Consequences of the criterion.** (i) A candidate below the gate
@@ -203,8 +209,8 @@ of stacking, 2026-12-21):
    the transition audit (`GSA:` lines) and the force merge/split override
    (`--group-switch-r2`) of the first version were removed on 2026-12-21 —
    `HermiteIntegrator` carries no diagnostic state. The matched controls of
-   the tests are the boundary options themselves: `--group-switch-rc-sb 1e30
-   --group-switch-rc-bb 1e30` keeps every gated candidate apart and the
+   the tests are the boundary options themselves: `--group-switch-tide-sb 1e30
+   --group-switch-tide-bb 1e30` keeps every gated candidate apart and the
    boundary `1e-30` merges every gated candidate (the controls force the
    gate branch only since the 2026-12-23 unification: the root rule compares
    in the opposite direction and shares the boundary).

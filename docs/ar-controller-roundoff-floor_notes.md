@@ -138,8 +138,9 @@ CM-frame AR driver (relative coordinates, no cancellation) does not abort.
   above the tolerance per 0.03 time units, with the largest kept errors of
   the whole run (377 and 245 times the tolerance). What produces the jump
   itself is not identified yet — the kept errors of those intervals add up
-  to well below 5e-4. It belongs to the open controller item 1a of the plan,
-  which the abort was masking.
+  to well below 5e-4. It belongs to the controller item 1a (attribution
+  record: `docs/h4-group-switch-criterion_notes.md` §3 — the cluster band
+  is an eta-independent bounded wander), which the abort was masking.
 - PeTar: compile-only build of the four binaries passes after switching to
   indexed coordinate access (PeTar's `pos` is a `ParticleSimulator::F64vec`).
 
@@ -164,8 +165,8 @@ CM-frame AR driver (relative coordinates, no cancellation) does not abort.
   build that prints each floor-limited step is how the seed-1 episodes above
   were found.
 - Not addressed here: controller events that accept errors far above the
-  tolerance in the cluster (energy jumps of 1e-4 in `dE_SD`, see §4) — plan
-  item 1a.
+  tolerance in the cluster (energy jumps of 1e-4 in `dE_SD`, see §4) — the
+  attribution record is `docs/h4-group-switch-criterion_notes.md` §3.
 - The same abort message has other mechanisms; this floor does not address
   them: the landing-rescale collapse and the time-floor clamp (lessons
   2026-09-15), the denormal ds estimate (lessons 2026-10-22), and the
@@ -181,8 +182,10 @@ CM-frame AR driver (relative coordinates, no cancellation) does not abort.
   the slowdown frame as with κ_root = 1 (T5: same ds, 17.6 steps per
   slowdown-frame inner orbit); only the first step after a Hermite-block
   restart carries a larger error (570 against 3.6 times the tolerance), a
-  restart effect whose origin is open (plan item 1a of
-  `docs/h4-group-switch-tidal-criterion-plan.md`), not resolution. An
+  restart effect, not resolution; the restart injection itself is
+  energy-clean in the drift attribution (<= 2e-14 per landing,
+  `docs/h4-group-switch-criterion_notes.md` §3), the spike's mechanism is
+  not pursued further. An
   earlier wording called it under-resolution by κ_root; retracted.
 - Scope of the cure, measured 2026-12-20 on the same four isolated cases in
   the standalone AR driver (single call to t = 0.05, unmodified source):
@@ -217,11 +220,13 @@ the tolerance (2.6e5 per time unit) — median 2.1 times, 90% 7 times, 99%
 times the tolerance among them, so this is independent of the floor. The
 effective per-step control in the cluster is therefore the nominal tolerance
 times 2–20, occasionally hundreds — the baseline any further controller work
-(plan item 1a) should be measured against.
+should be measured against (attribution record:
+`docs/h4-group-switch-criterion_notes.md` §3).
 
 ## 7. Related
 
 - Test: `sample/test/group_switch_test.cxx`, section S12.
-- Plan: `docs/h4-group-switch-tidal-criterion-plan.md`, items 1a and 1b.
+- Attribution record: `docs/h4-group-switch-criterion_notes.md` §3 (the
+  campaign plan's items 1a and 1b closed 2026-12-30).
 - Lessons: `.github/skills/sdar-fewbody-integration/assets/lessons-learned.md`,
   2026-12-18 entries.

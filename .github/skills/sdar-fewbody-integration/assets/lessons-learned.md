@@ -186,7 +186,7 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 
 **Root cause**: 总体计数器(`H4_step_group`、`AR_step`、`prof_*`)只回答"多少",不回答"谁、为什么";从"哪个系统的决策不同"直接跳到"它的代价在哪",跳过了中间两环——(a) 谁决定步进时刻(质心步长最小的粒子或群决定全局步),(b) `integrateGroupsOneStep` 在每个步进时刻把**所有** AR 群重新落点,所以节拍决定者的小步长由所有群分摊。插桩本身还踩了两个坑:`time_next_` 在 `time_` 时间系(不是 `getTime()` 的绝对时间),跨段时间原点平移后差值变负、直方图出现假桶;`-t` 没超过第一个输出时刻时统计根本不打印。
 
-**Prevention rule**: ① 耗时或步数归因必须附逐群表(落点数、AR 步数、每次落点步数)和"步进时刻归属"表(谁的 `time_next_` 最小),只凭聚合计数器不下机制结论;② 触发系统不等于代价承担者:先量逐群,再谈机制;③ 机制命名之后再做一个干预实验(只改被指认的那一环,看代价是否消失)——"量级吻合"不等于"实验证实";实验本身要先证明改到了:输出与生产版逐位相同就说明改动路径没有被执行(本例第一次"否定"即由此而来——always-resolve 使 `calcOneGroupCMAccJerkNB` 成为死代码,真正生效的是 `calcOneGroupMemberAccJerkNB`),有效的实验是第一个输出间隔群质心步数 41640 → 3499;④ 插桩取时间差一律用同一时间系(`time_next_[i] - time_`),并确认 `-t` 大于首个输出时刻;⑤ 汇总表只从**已完成**的 run 生成:引用数字前先确认该 run 的 `done`/rc 存在——本例第二次犯同类错误(种子 5 还在跑时引用了它第一输出行的 121 s/68 transitions,完整运行是 727 s/168,计划里的中位数、转换总数、耗时结论全错,审查者重解析后才修正),并行批次要等 `wait` 返回再写记录。(实测链与后续项见 `docs/h4-group-switch-tidal-criterion-plan.md` §3.5 *Seed 5 diagnosed* 与开放项 10。)
+**Prevention rule**: ① 耗时或步数归因必须附逐群表(落点数、AR 步数、每次落点步数)和"步进时刻归属"表(谁的 `time_next_` 最小),只凭聚合计数器不下机制结论;② 触发系统不等于代价承担者:先量逐群,再谈机制;③ 机制命名之后再做一个干预实验(只改被指认的那一环,看代价是否消失)——"量级吻合"不等于"实验证实";实验本身要先证明改到了:输出与生产版逐位相同就说明改动路径没有被执行(本例第一次"否定"即由此而来——always-resolve 使 `calcOneGroupCMAccJerkNB` 成为死代码,真正生效的是 `calcOneGroupMemberAccJerkNB`),有效的实验是第一个输出间隔群质心步数 41640 → 3499;④ 插桩取时间差一律用同一时间系(`time_next_[i] - time_`),并确认 `-t` 大于首个输出时刻;⑤ 汇总表只从**已完成**的 run 生成:引用数字前先确认该 run 的 `done`/rc 存在——本例第二次犯同类错误(种子 5 还在跑时引用了它第一输出行的 121 s/68 transitions,完整运行是 727 s/168,计划里的中位数、转换总数、耗时结论全错,审查者重解析后才修正),并行批次要等 `wait` 返回再写记录。(实测链见 `docs/h4-group-switch-criterion_notes.md` §3；原始记录在已退役 plan 的 git 历史 §3.5 *Seed 5 diagnosed*。)
 
 ---
 
@@ -217,6 +217,32 @@ for 1000/1002 "differences" until physical columns were compared selectively.
 **Root cause**: 孤立单元回答的是“该单元的机制”；星团带是多机制混合（着陆/转换/changeover 级的 eta 无关通道），在星团上没有直接 eta 测试前，外推只是推断——我却把它写成了结论。
 
 **Prevention rule**: 跨系统的机制结论必须标注适用域（“孤立单元”/“星团”），且在被断言的系统上直接验证前只能写成推断；收口文档里“X 是 Y 的伪装”式的等价断言必须随后续实验复核。
+
+---
+
+### 2026-12-30: 【边界/分辨率网格的探针必须先确认能移动决策；整系统能量误差有底，定量结论用子系统指标复核】
+
+**Mistake**: item-1 的 slope 跨验证第一版探针（s2/s7 × raw 3e-7…3e-6 @ ds-scale 0.5）无判别力——三格转换数完全相同（627/632）：s2/s7 是 eta 无关游走主导的种子（对边界不敏感），有效边界 raw/16 落在种群判别区间之下；且我在战役简报里把边界族方向写反（"谷值/16"）。第二版用整系统能量误差得出"最优有效边界 ds 不变"，被作者指出：整系统指标有底（standalone ~1.5e-7；PeTar 单精度树 + 树近似 ~1e-6），承载结论的两格（s3 1.45e-7 / 2.39e-7）都贴底——相等只说明饱和。子系统指标（E_sub，底 ~1e-8）复核后才成立。
+
+**Root cause**: ① 探针设计没有先核对"被测参数的变动会不会改变决策"（转换数/成员表）；② 种子选择沿用了归因战役的"eta 平坦"种子而非"边界敏感"的 s3/s6；③ 整系统能量误差混合了 500 体的 Hermite 底噪，对具体 3/4 体事件的表示误差（1e-8…1e-5）分辨不足。
+
+**Prevention rule**: ① 网格战役前先做"决策敏感性"预检：相邻格的转换数/成员表必须不同，否则探针无判别力；② 判边界/分辨率效应用对边界敏感的种子（先看锚点网格里谁的误差随参数动）；③ 整系统能量误差只作定性——定量结论（ds 不变性、谷位置）用子系统指标（层级内部能量 E_sub）复核；PeTar 侧尤其如此（树底 ~1e-6 使整系统指标对这些效应盲）。
+
+### 2026-12-30: 【读 standalone out.log 快照与群成员的坑——汇总列宽不固定、成员态在快照里、群结构只在 checkpoint】
+
+**Mistake**: 子系统分析首版解析错位：按固定列偏移读 out.log 汇总区，但 SD 列数（SD_factor 三元组）随运行变化，偏移必须从表头名定位；想从快照行读群树/成员关系，但快照只列成员态与 c.m.，没有群树块。
+
+**Root cause**: 输出格式没写明可变列；快照区（状态）与 checkpoint（结构）的职责分工不在读取路径上。
+
+**Prevention rule**: ① 解析 out.log 一律按表头名定位，以 `N` 列作为快照区起点；② 群成员关系从 `input.dat.last`（magic 0x48434b50，H4Particle 184 字节）读，或用成员态重算 R_min 谓词——注意对偏心系统谓词结果不等于群状态（距离规则 chatter）；③ 快照里的成员态可逐行算内轨道根数与 E_sub。
+
+### 2026-12-30: 【启动器的 shell 分词吞掉被测选项的值——运行静默退回默认，输出与对照逐位相同；启动后先核对 `input.dat.par`】
+
+**Mistake**: 子代理用启动器拼 hermite 命令时，未加引号的展开在分词中丢掉了 `--ecc-auto-step 8` 的参数，该臂实际以默认值（关闭）运行，结果与关闭臂逐位相同——与“选项无效果”无法区分。
+
+**Root cause**: 命令串里的 `$VAR` 未加引号，且没有核验选项是否到达二进制；“与对照逐位相同”本是异常信号，却被当成结果。
+
+**Prevention rule**: ① 启动器里的展开一律加引号（`"$VAR"`、数组 `"${arr[@]}"`），或用 bash 数组拼命令；② 启动后逐 run 核对 `input.dat.par` 里被测选项的回显值（本次正因这一步抓回）；③ 任何“与对照逐位相同”的臂，先复查 `.par`，再解读。
 
 ## AR Integrator & Time Synchronization
 
@@ -538,7 +564,7 @@ Standalone-driver lessons: initialisation, checkpoints, block-step and time-step
 **Prevention rule**: ① 几何类 dt 界限只应填补充准则失效的退化分支,不得无条件叠加——先问"准则在该状态有没有力度尺度";② 安装二进制按 configure 族覆盖:一次 `make install` 只装当前族,跨族验证前必须逐族重装(本次 T1 non64b 首轮用了旧安装件假失败);③ 端点悬崖的 FP 敏感结论要保留"策略改动可移动悬崖位置"的开放性——语义修复需单变量对照(同机同编译器只改源码)确认。
 ## Group Switching Criterion
 
-The tidal-strength group-switch campaign (from 2026-12-17): criterion design and jurisdiction, calibration regimes, cluster ICs and test benches, diagnostics cleanup, representation-choice findings (plan: docs/h4-group-switch-tidal-criterion-plan.md).
+The tidal-strength group-switch campaign (from 2026-12-17): criterion design and jurisdiction, calibration regimes, cluster ICs and test benches, diagnostics cleanup, representation-choice findings (reference: docs/h4-group-switch-criterion_notes.md; the plan is retired, its history is in git).
 
 ### 2026-12-17: 【组切换 v1：索引口径与“同值预测态”测试盲区】新辅助函数把 group 伴侣的索引二次加 offset——单元测试全绿，驱动 force-split 冒烟才 abort；逐次评估的 trace 刷 3.8e6 行
 
@@ -785,6 +811,14 @@ t3/q4 里被拒的对交给 Hermite 层——t3 a_in=6.5e-6 直接 abort（dt<dt
 **Root cause**: `-e`（`energy_error_relative_max`）是**拒绝门限**而不是步长设定量：只有每步控制误差 `control_error_ctrl > energy_error_rel_max` 才缩 ds（`src/AR/symplectic_integrator.h:3865`）；自动 ds 估计的逐步控制误差本来 <1e-4，故 e >= 1e-4 时控制器从不触发（三次 run 同一轨迹、墙钟也相同）；收紧到默认的 1e-10 才激活（AR 步数多 2.3-8.7×），而平滑漂移率只变 0.8-3.8×——drift 是结构性（逐时间）而非控制器噪声（逐 AR 步）。
 
 **Prevention rule**: ① 扫描前必须读控制跑的 `.par`/`.out.err` 核对 `F e` 与边界选项的实际值（改名后的选项名也以此为准），控制标志优先于任务清单的假设；② 设计 AR `-e` 阶梯前先做两点预检（如 1e-4 vs 1e-2）：若输出逐位相同说明容差未激活，阶梯无意义——应改以实际默认 1e-10 为锚点；③ 报告容差扫描时同时给 `dE/dt` 与 `dE/AR-step`：本战役 dE/dt 跨 1e-10→1e-2 只变 0.8-3.8×、AR 步数变 2.3-8.7×（dE/AR-step 反而 7-9× 大），据此判结构性；④ 松容差下多出来的是离散被接受的误差偏移（seed 5 t≈0.258：1e-4 瞬态 1.25e-3 后回落到 3.5e-5；2.5e-3/1e-2 永久 ~7e-2 平台），别与平滑漂移混报。
+
+### 2026-12-30: 【KL 四体合并用例的 `--slowdown-timescale-max` 必须取 P_out/2（根因子 1）——取 t_KL 会膨胀整组、KL 根本不发生，“开/关逐位相同”是假阴性】
+
+**Mistake**: item 2（ecc-auto-step 默认值）测量 KL 四体用例（S32/S128 默认边界下合并）时按任务书取 `--slowdown-timescale-max 54.23`（= 一个 t_KL）；合并臂 `--ecc-auto-step 8` 与关闭臂**逐位相同**（3.807e-6，S128 5.584e-8），照此记录就会写成“选项在合并群上无效”。
+
+**Root cause**: timescale 上限只限制**无扰动根**的 slowdown：κ_root = timescale_max/P_out = 77.6，整组被膨胀（“whole group dilated”分支），内双星 e 停在 0.9000–0.9001、i_mut ≤ 0.37°（t = 5.5 内几乎不变，而拆开臂走完整圈外轨道），Kozai–Lidov 循环从不启动，e > 0.99 的门永不触发——不是选项无效，是被测现象没发生。拆开臂 κ_org = κ_ref·Π_in/Π_out = 4.5e-3–1.0e-1 < 1 → κ = 1，无膨胀，KL 正常发展（e → 0.999997、i → 179.8°）。bench 生成器的孤立用例约定就是 timescale-max = P_out/2（根因子 1）。
+
+**Prevention rule**: ① 孤立合并用例若不该慢化根，传 `--slowdown-timescale-max P_out/2` 并在日志里核对 κ_root；② 一对开/关臂逐位相同时，先查“选项是否真的起作用”（`input.dat.par` + 门的触发条件），再下物理结论；③ 论文的 1.4e-7（BTLogH-S128 + n_sub 8）是 AR 驱动器的数字——Hermite 驱动器里合并 KL 为 0.164（拆开 2.5e-6），选项开到 8 反而 0.180（×1.8 AR 步），星团种群上从不触发（内 e 峰 0.75–0.88）：默认保持关闭。
 
 ---
 ## Documentation & Units

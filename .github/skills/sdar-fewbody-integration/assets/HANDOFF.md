@@ -17,10 +17,10 @@
      ar_manager->g_func`（`g_func_on` 由组 `initialIntegration` 解析）。
    - `sample/Hermite/Makefile`：`hermite.btlogh` target（默认 flags +
      `-DAR_G_FUNC_BTLOGH`）。
-   - 2026-12-17 追加、2026-12-23 统一：潮汐强度群成员判据（`--group-switch-rc-sb/bb/slope`，
+   - 2026-12-17 追加、2026-12-23 统一：潮汐强度群成员判据（`--group-switch-tide-sb/bb/slope`，
      无模式开关，旧 slowdown 规则需统一前二进制；`--ecc-auto-step` 三选项同日接入）；
-     见 SKILL Hermite 选项表与 `docs/h4-group-switch-tidal-criterion-plan.md`
-     （PeTar 侧未迁移）。
+     见 SKILL Hermite 选项表与 `docs/h4-group-switch-criterion_notes.md`
+     （PeTar 侧 2026-12-29 迁移：`--group-switch-tide-sb/bb/slope`、`--btlogh-ecc-auto-step*`）。
 2. PeTar 端：
    - `src/hard.hpp`：IOParamsHard 新增 `--ar-g-func`（0/1，默认 0）；
      `HardManager::initial` 传递 `ar_manager.g_func`；孤立双星 sym_int 路径

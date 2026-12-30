@@ -90,8 +90,8 @@ the root rule elsewhere) replaces the legacy slowdown rule — the former
 `--group-switch <0|1>` mode option is gone, and the legacy rule needs a
 pre-unification binary (git 4371574; bench tool `--legacy-binary`)
 (SKILL Hermite
-table; `docs/legacy_group_criteria_notes.md`, gate section; open items in
-`docs/h4-group-switch-tidal-criterion-plan.md`). The normblogh / mulall / maxpot / addpot variants were
+table; `docs/legacy_group_criteria_notes.md`, gate section; measured behavior in
+`docs/h4-group-switch-criterion_notes.md`). The normblogh / mulall / maxpot / addpot variants were
 removed in the 2026-08-28 simplification (last implementing version: git tag
 `gfunc-archive`).
 
