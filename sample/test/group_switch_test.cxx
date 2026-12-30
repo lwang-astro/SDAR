@@ -57,6 +57,9 @@ static int n_fail = 0;
 #define CHECK(cond, msg) do { if (cond) n_pass++; else { n_fail++; std::cerr<<"FAIL: "<<msg<<"  ("<<#cond<<")  line "<<__LINE__<<std::endl; } } while (0)
 
 //! one standalone Hermite system with the managers, as in sample/Hermite/hermite.cxx
+//! boundary slope used by the membership tests: the N_s-formula checks pin 4 explicitly; the default check sets 0
+static Float g_tide_slope = 4.0;
+
 struct H4System {
     HermiteManager<HermiteInteraction> manager;
     AR::TimeTransformedSymplecticManager<ARInteraction> ar_manager;
@@ -78,6 +81,7 @@ struct H4System {
         const int n = ptcl.size();
         manager.step.eta_4th = 0.1;
         manager.step.eta_2nd = 0.001;
+        manager.group_switch_tide_slope = g_tide_slope;
         manager.step.setDtRange(dt_min, 38);
         manager.interaction.eps_sq = 0.0;
         manager.interaction.gravitational_constant = 1.0;
@@ -305,6 +309,10 @@ int main() {
         CHECK(same(runTriple(p_b2, 0.32, false, 128), merged), "S1 N_s = 128: R = 2.1e-7 merges (formation side)");
         CHECK(same(runTriple(p_deep, 0.30, true,  128), split),  "S1 N_s = 128: R = 2.5e-10 still splits");
         CHECK(same(runTriple(p_deep, 0.30, true,  32),  split),  "S1 N_s = 32: R = 2.5e-10 splits");
+        // the default slope 0: the boundary does not depend on N_s, so the bracket cell splits at every resolution
+        g_tide_slope = 0.0;
+        CHECK(same(runTriple(p_b2, 0.32, true,  128), split), "S1 default slope 0, N_s = 128: R = 2.1e-7 still splits (boundary stays 3e-7)");
+        g_tide_slope = 4.0;
         // LogH groups: the gate is out of scope there, the root rule applies; this triple is tight
         // (apo 0.30 <= r_crit 0.33), so the distance rule keeps it merged
         CHECK(same(runTriple(p_lo, 0.30, true,  32, 0), merged), "S1 LogH groups (g_func 0): the tight-pair rule keeps the triple");
@@ -326,6 +334,10 @@ int main() {
         CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  32),  split),  "S2 B-B R = 1.0e-7, N_s 32: splits");
         CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  64),  split),  "S2 B-B R = 1.0e-7, N_s 64: splits (below 1.9e-7)");
         CHECK(same(runQuad(makeQuad(a_in, e_in, 0.410, 0.0, COMM::PI), 0.410, true,  128), merged), "S2 B-B R = 1.0e-7, N_s 128: merges (above 1.2e-8)");
+        // the default slope 0: the B-B boundary stays 3e-6 at every N_s
+        g_tide_slope = 0.0;
+        CHECK(same(runQuad(makeQuad(a_in, e_in, 0.190, 0.0, COMM::PI), 0.190, true,  64), split), "S2 default slope 0, N_s 64: R = 1.0e-6 splits (boundary stays 3e-6)");
+        g_tide_slope = 4.0;
         // same geometry as a single-binary triple at N_s = 32: merges (typing)
         CHECK(same(runTriple(makeTriple(0.9, 0.1, a_in, e_in, 1.0, 0.030, 0.0, COMM::PI), 0.030, true, 32), std::vector<int>{3}), "S2 same tide as a triple at N_s 32: merges (single-binary boundary)");
     }
@@ -604,6 +616,7 @@ int main() {
     // ---------- S10: the boundary and its step-scale factor ----------
     {
         H4System sys;
+        sys.manager.group_switch_tide_slope = 4.0;   // the formula checks pin slope 4; the default (0) is checked below
         const Float tol = 1.0e-6;
         Float rc;
         rc = sys.manager.groupSwitchTide(0, 32);    CHECK(closeTo(rc, 3.0e-7, tol), "S10 single-binary base at N_s 32 (paper)");
@@ -623,6 +636,8 @@ int main() {
         CHECK(closeTo(sys.manager.groupSwitchTide(1, 128), 3.0e-6, tol), "S10 slope 0: binary-binary resolution independent");
         CHECK(closeTo(sys.manager.groupSwitchTide(0, 128), 3.0e-7, tol), "S10 slope 0: single-binary resolution independent");
         sys.manager.group_switch_tide_slope = 4.0;
+        H4System sys_default;
+        CHECK(closeTo(sys_default.manager.groupSwitchTide(1, 128), 3.0e-6, tol), "S10 the manager default slope is 0: the boundary is N_s-independent");
     }
 
     // ---------- S12: round-off floor of the AR step controller ----------

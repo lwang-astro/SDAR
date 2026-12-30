@@ -122,7 +122,7 @@ public:
 #if defined(AR_G_FUNC) && defined(AR_G_FUNC_BTLOGH)
         , group_switch_tide_sb (input_par_store, 3.0e-7,             "group-switch-tide-sb",  "tide boundary for single-binary triples; also the root-rule boundary (any candidate type); applies at ds-scale = 1")
         , group_switch_tide_bb (input_par_store, 1.0e-6,             "group-switch-tide-bb",  "tide boundary for binary-binary and higher-order candidates; applies at ds-scale = 1; with the paper's block-step convention use 1.6e-3")
-        , group_switch_tide_slope(input_par_store, 4.0,              "group-switch-tide-slope", "log-log slope of the tide boundary vs the AR substep number; the runtime boundary = value * ds-scale^slope; compensates the BTLogH error vs substep number")
+        , group_switch_tide_slope(input_par_store, 0.0,              "group-switch-tide-slope", "log-log slope of the tide boundary vs the AR substep number; the runtime boundary = value * ds-scale^slope; 0: the boundary does not depend on ds-scale (default)")
 #endif
 #ifdef AR_ECC_AUTO_STEP
         , ecc_auto_step      (input_par_store, 0,                  "ecc-auto-step",    "ecc-auto-step (BTLogH only): subdivision factor for AR steps whose span meets a leaf pericenter corridor;  0 or 1: off","requires --g-func 1")

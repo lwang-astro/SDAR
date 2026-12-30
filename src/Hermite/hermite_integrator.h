@@ -65,7 +65,7 @@ namespace H4{
 #ifdef ADJUST_GROUP_PRINT
                         , group_info_output()
 #endif
-                        , group_switch_tide_sb(3.0e-7), group_switch_tide_bb(3.0e-6), group_switch_tide_slope(4.0)
+                        , group_switch_tide_sb(3.0e-7), group_switch_tide_bb(3.0e-6), group_switch_tide_slope(0.0)
                         {}
 
         //! check whether parameters values are correct

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Group-switch test bench of the standalone Hermite driver (plan: docs/h4-group-switch-tidal-criterion-plan.md,
-section 6).  Units G = 1.  One tool, five subcommands (the former group_switch_ic.py,
+"""Group-switch test bench of the standalone Hermite driver (reference: docs/h4-group-switch-criterion_notes.md,
+section 5).  Units G = 1.  One tool, five subcommands (the former group_switch_ic.py,
 group_switch_cluster_ic.py, group_switch_bench.sh and group_switch_analyze.py, merged 2026-12-22).
 The membership criterion is unified since 2026-12-23 (no --group-switch option any more):
 the legacy arm (the m0 and 'legacy' reps) must run a pre-unification binary built from
@@ -67,8 +67,8 @@ import numpy as np
 # shared constants of the tidal-strength boundary (the defaults of the driver options)
 # ----------------------------------------------------------------------------------------------
 RC_SB = 3.0e-7      # tidal boundary of single-binary candidates at N_s = 32 (paper; --group-switch-tide-sb)
-RC_BB = 3.0e-6      # tidal boundary of binary-binary and higher-order candidates at N_s = 32 (production-regime scan 2026-12-22; --group-switch-tide-bb)
-RC_SLOPE = 4.0      # R_c = R_c(32) * (32/N_s)^RC_SLOPE (--group-switch-tide-slope); no eccentricity factor, no K_enc
+RC_BB = 1.0e-6      # tidal boundary of binary-binary and higher-order candidates at N_s = 32 (conditional-resolve calibration; --group-switch-tide-bb)
+RC_SLOPE = 0.0      # R_c = R_c(32) * (32/N_s)^RC_SLOPE (--group-switch-tide-slope; default 0: the boundary does not depend on N_s); no eccentricity factor, no K_enc
 
 
 def rc_sb(ns, e_o=0.0):
