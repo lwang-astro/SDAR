@@ -4,6 +4,32 @@ from .functions import *
 from .hermite import *
 from .particle import SimpleParticle
 
+def _uniquePairs(_i1, _i2, _r, _sel):
+    """ Avoid counting one object in two pairs (e.g. the outer member C of a triple (A,B),C paired with A):
+    among the selected pairs that share a member, only keep the one with the smallest separation
+
+    Parameters
+    ----------
+    _i1, _i2: 1D numpy.ndarray (int)
+        indices of pair members
+    _r: 1D numpy.ndarray
+        separations
+    _sel: 1D numpy.ndarray (bool)
+        selected pairs
+
+    Return
+    ----------
+    new selection
+    """
+    sel = np.zeros(_sel.size).astype(bool)
+    used = set()
+    index = np.flatnonzero(_sel)
+    for k in index[np.argsort(_r[index], kind='stable')]:
+        if (_i1[k] in used) or (_i2[k] in used): continue
+        used.update((_i1[k], _i2[k]))
+        sel[k] = True
+    return sel
+
 def findPair(_dat, _G, _rmax, use_kdtree=False, simple_binary=True):
     """  Find binaries in a particle data set
     The scipy.spatial.cKDTree is used to find pairs
@@ -62,6 +88,7 @@ def findPair(_dat, _G, _rmax, use_kdtree=False, simple_binary=True):
         apo =binary.semi*(binary.ecc+1.0)
      
         bsel= ((binary.semi>0) & (apo<_rmax))
+        bsel= _uniquePairs(pair_index[0], pair_index[1], binary.rrel, bsel)
         binary = binary[bsel]
         
         single_mask = np.ones(_dat.size).astype(bool)
