@@ -167,6 +167,18 @@ class TestSDARTools(unittest.TestCase):
         self.assertAlmostEqual(b.rot_horizon[0], 0.5 * np.pi, places=10)
         self.assertAlmostEqual(b.ecc[0], 0.0, places=10)
 
+    def test_binary_calc_pot_mass_weights(self):
+        pos = np.array([[1.0, 0.0, 0.0], [1.05, 0.0, 0.0]])
+        masses = np.array([10.0, 1.0])
+        r = np.linalg.norm(pos, axis=1)
+        phi_ext = -G * 1000.0 / r
+        pot = phi_ext - G * np.array([1.0, 10.0]) / 0.05
+        p = _make_hermite(masses, pos, np.zeros((2, 3)), pot=pot)
+        b = sdar.Binary(p[0:1], p[1:2], G=G)
+        b.calcPot()
+        expected = np.sum(masses * phi_ext) / np.sum(masses)
+        self.assertAlmostEqual(b.pot[0], expected, places=10)
+
 
 if __name__ == "__main__":
     unittest.main()

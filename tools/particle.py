@@ -431,7 +431,7 @@ class Binary(SimpleParticle):
         invr = 1/np.sqrt(dr2)
         pot_b1 = self.p1.pot + G*m_b2*invr
         pot_b2 = self.p2.pot + G*m_b1*invr
-        pot = (m_b2*pot_b1 + m_b1*pot_b2)/self.mass
+        pot = (m_b1*pot_b1 + m_b2*pot_b2)/self.mass
         self.addNewMember('pot',pot)
 
     def calcPotExt(self):
