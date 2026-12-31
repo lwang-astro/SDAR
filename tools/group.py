@@ -102,7 +102,7 @@ def findPair(_dat, _G, _rmax, use_kdtree=False, simple_binary=True):
         status, index, inverse, counts = np.unique(dat_sort.status, return_index=True, return_inverse=True, return_counts=True)
         binary_i1 = index[counts==2]
         binary_i2 = binary_i1+1
-        binary = Binary(dat_sort[binary_i1], dat_sort[binary_i2], _G)
+        binary = Binary(dat_sort[binary_i1], dat_sort[binary_i2], G=_G, simple_mode=simple_binary)
         single = dat_sort[index[-1]:]
 
         return single, binary

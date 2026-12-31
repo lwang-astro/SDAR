@@ -39,6 +39,12 @@ def _make_hermite(mass, pos, vel, ids=None, pot=None):
     return p
 
 
+class _StatusParticle(sdar.SimpleParticle):
+    def __init__(self, _dat=None, _offset=int(0), _append=False, **kwargs):
+        sdar.SimpleParticle.__init__(self, _dat, _offset, _append, **kwargs)
+        sdar.DictNpArrayMix.__init__(self, [["status", np.int64]], _dat, _offset + self.ncols, True, **kwargs)
+
+
 class TestSDARTools(unittest.TestCase):
     def test_find_pair_kdtree_no_shared_members(self):
         rng = np.random.default_rng(1)
@@ -71,6 +77,26 @@ class TestSDARTools(unittest.TestCase):
         self.assertEqual(binary.size, n_triples)
         self.assertEqual(single.size, n_triples)
         self.assertAlmostEqual(single.mass.sum() + binary.mass.sum(), p.mass.sum(), places=10)
+
+    def test_find_pair_status_passes_G_and_simple_mode(self):
+        a = 100.0 * AU
+        m1, m2 = 1.0, 0.5
+        v = np.sqrt(G * (m1 + m2) / a)
+        pos = [[a / 3.0, 0.0, 0.0], [-2.0 * a / 3.0, 0.0, 0.0], [5.0, 5.0, 5.0], [9.0, 9.0, 9.0]]
+        vel = [[0.0, v / 3.0, 0.0], [0.0, -2.0 * v / 3.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+        p = _StatusParticle(np.zeros((4, _StatusParticle().ncols)))
+        p.mass = np.array([m1, m2, 1.0, 1.0])
+        p.pos = np.array(pos)
+        p.vel = np.array(vel)
+        p.status = np.array([-7, -7, 0, 0], dtype=np.int64)
+
+        _, binary_simple = sdar.findPair(p, G, 0.1, use_kdtree=False, simple_binary=True)
+        self.assertAlmostEqual(binary_simple.semi[0] / AU, 100.0, places=6)
+        self.assertAlmostEqual(binary_simple.ecc[0], 0.0, places=6)
+
+        _, binary_full = sdar.findPair(p, G, 0.1, use_kdtree=False, simple_binary=False)
+        self.assertTrue(hasattr(binary_full, "ecca"))
+        self.assertAlmostEqual(binary_full.semi[0] / AU, 100.0, places=6)
 
 
 if __name__ == "__main__":
