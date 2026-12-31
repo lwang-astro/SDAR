@@ -603,7 +603,7 @@ class Binary(SimpleParticle):
         fpath: file path to save the input data
         time: time of the snapshot (0.0)
         """
-        period = periodToSemi(self.p1.mass, self.p2.mass, self.semi, self.initargs['G'])
+        period = semiToPeriod(self.p1.mass, self.p2.mass, self.semi, self.initargs['G'])
         out_data = np.transpose((self.p1.mass, self.p2.mass, self.p1.star.type, self.p2.star.type, period, self.ecc, np.ones(self.size)*time))
         f = open(fpath, 'w')
         f.write('%d\n' % self.size)

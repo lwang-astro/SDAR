@@ -3,6 +3,8 @@ import collections
 import importlib.util
 import os
 import sys
+import tempfile
+import types
 import unittest
 
 import numpy as np
@@ -178,6 +180,24 @@ class TestSDARTools(unittest.TestCase):
         b.calcPot()
         expected = np.sum(masses * phi_ext) / np.sum(masses)
         self.assertAlmostEqual(b.pot[0], expected, places=10)
+
+    def test_binary_generate_bse_input_period(self):
+        a = 100.0 * AU
+        m1, m2 = 1.0, 0.5
+        M = m1 + m2
+        v = np.sqrt(G * M / a)
+        p1 = _make_simple([m1], [[a / 3.0, 0.0, 0.0]], [[0.0, v / 3.0, 0.0]])
+        p2 = _make_simple([m2], [[-2.0 * a / 3.0, 0.0, 0.0]], [[0.0, -2.0 * v / 3.0, 0.0]])
+        p1.star = types.SimpleNamespace(type=np.array([1]))
+        p2.star = types.SimpleNamespace(type=np.array([1]))
+        b = sdar.Binary(p1, p2, G=G)
+        with tempfile.TemporaryDirectory() as tmp:
+            fpath = os.path.join(tmp, "bse.in")
+            b.generateBSEInput(fpath)
+            with open(fpath) as fh:
+                period = float(fh.read().split()[5])
+        expected = 2.0 * np.pi * np.sqrt(a ** 3 / (G * M))
+        self.assertAlmostEqual(period, expected, places=10)
 
 
 if __name__ == "__main__":
