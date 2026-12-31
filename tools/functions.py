@@ -113,7 +113,7 @@ def calcRocheLobeRadius(mass_ratio, semi):
 
 def calcTGW(m1, m2, semi, ecc):
     """ Calculate GW merge timescale in Myr using Peters (1964) formula
-    If ecc >1.0, return np.NaN
+    If ecc >= 1.0, return np.nan
 
     Parameters
     ----------
@@ -140,7 +140,7 @@ def calcTGW(m1, m2, semi, ecc):
         if (_ecc==0.0):
             return _semi_au**4/(4*beta)*1e-6
         elif (_ecc>=1.0):
-            return np.NaN
+            return np.nan
         else:
             c0 = _semi_au/(_ecc**(12.0/19.0)/(1-_ecc**2)*(1+(121.0/304.0)*_ecc**2)**(870.0/2299.0))
             def e_fun(ecc_):

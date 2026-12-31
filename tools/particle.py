@@ -431,7 +431,7 @@ class Binary(SimpleParticle):
         invr = 1/np.sqrt(dr2)
         pot_b1 = self.p1.pot + G*m_b2*invr
         pot_b2 = self.p2.pot + G*m_b1*invr
-        pot = (m_b2*pot_b1 + m_b1*pot_b2)/self.mass
+        pot = (m_b1*pot_b1 + m_b2*pot_b2)/self.mass
         self.addNewMember('pot',pot)
 
     def calcPotExt(self):
@@ -512,10 +512,6 @@ class Binary(SimpleParticle):
         """
         binary=self.__dict__
      
-        def regular_sign(_a,_a_err):
-            _a[(_a<0) & (_a>-_a_err)] *= -1
-     
-        f_err = 1e-2
         calculateParticleCMDict(binary, _p1, _p2)
 
         binary['m1'] = _p1.mass
@@ -534,16 +530,14 @@ class Binary(SimpleParticle):
         inv_dr = 1.0 / binary['rrel']
         binary['semi'] = 1.0 / (2.0*inv_dr - dv2 / Gm_tot)
         binary['am'] = np.cross(dx,dv)
-        dp = _p1.vel*_p1.mass[:,None] - _p2.vel*_p2.mass[:,None]
-        binary['L'] = np.cross(dx,dp)
+        # angular momentum of the binary in its c.m. frame: reduced mass * (dx x dv)
+        binary['L'] = (_p1.mass*_p2.mass/m_tot)[:,None]*binary['am']
         binary['eccvec'] = np.cross(dv,binary['am'])/Gm_tot[:,None]-dx/dr[:,None]
      
         binary['incline'] = np.arctan2(np.sqrt(binary['am'][:,0]*binary['am'][:,0]+binary['am'][:,1]*binary['am'][:,1]),binary['am'][:,2])
         binary['rot_horizon'] = np.arctan2(binary['am'][:,0],-binary['am'][:,1])
-        regular_sign(binary['am'][:,0],f_err)
-        regular_sign(binary['am'][:,1],f_err)
         #binary['rot_horizon'][binary['rot_horizon']<0] += np.pi
-        binary['rot_horizon'][binary['am'][:,1]==0.0]=0.0
+        binary['rot_horizon'][(binary['am'][:,0]==0.0) & (binary['am'][:,1]==0.0)]=0.0
      
         cosOMG = np.cos(binary['rot_horizon'])
         sinOMG = np.sin(binary['rot_horizon'])
@@ -561,23 +555,26 @@ class Binary(SimpleParticle):
         ecccosomg =  h/Gm_tot*vel_bar_y - pos_bar_x*inv_dr
         eccsinomg = -h/Gm_tot*vel_bar_x - pos_bar_y*inv_dr
         binary['ecc'] = np.sqrt( ecccosomg*ecccosomg + eccsinomg*eccsinomg )
-        regular_sign(ecccosomg,f_err)
-        regular_sign(eccsinomg,f_err)
         binary['rot_self'] = np.arctan2(eccsinomg,ecccosomg)
         #binary['rot_self'][binary['rot_self']<-np.pi+1e-5] += 2*np.pi 
         #binary['rot_self'][binary['rot_self']>=np.pi-1e-5] -= 2*np.pi
      
-        regular_sign(pos_bar_y,f_err)
-        regular_sign(pos_bar_x,f_err)
         phi = np.arctan2(pos_bar_y, pos_bar_x)
         #phi[phi<-np.pi+1e-5] += 2*np.pi
         #phi[phi>=np.pi-1e-5] -= 2*np.pi
      
         f = phi - binary['rot_self']
-        binary['ecca'] = np.arctan(np.sin(f)*np.sqrt(np.abs(binary['ecc']*binary['ecc'] - 1.0))/(binary['ecc']+np.cos(f)))
+        # eccentric anomaly in (-pi, pi) for ellipses, hyperbolic anomaly for unbound orbits (same as SDAR particleToOrbit)
+        ell = binary['semi']>0
+        ecc = binary['ecc']
+        ecc_y = np.sin(f)*np.sqrt(np.abs(ecc*ecc - 1.0))
+        ecc_x = ecc+np.cos(f)
+        binary['ecca'] = np.arctan2(ecc_y, ecc_x)
+        binary['ecca'][~ell] = np.arctanh(ecc_y[~ell]/ecc_x[~ell])
         n = np.sqrt(Gm_tot/np.abs(binary['semi']*binary['semi']*binary['semi']))
         binary['period'] = 8.0*np.arctan(1.0)/n
-        l = binary['ecca'] - binary['ecc']*np.sin(binary['ecca'])
+        l = binary['ecca'] - ecc*np.sin(binary['ecca'])
+        l[~ell] = ecc[~ell]*np.sinh(binary['ecca'][~ell]) - binary['ecca'][~ell]
         binary['t_peri'] = l / n
 
     def createMemberParticleTypeTree(self):
@@ -606,7 +603,7 @@ class Binary(SimpleParticle):
         fpath: file path to save the input data
         time: time of the snapshot (0.0)
         """
-        period = periodToSemi(self.p1.mass, self.p2.mass, self.semi, self.initargs['G'])
+        period = semiToPeriod(self.p1.mass, self.p2.mass, self.semi, self.initargs['G'])
         out_data = np.transpose((self.p1.mass, self.p2.mass, self.p1.star.type, self.p2.star.type, period, self.ecc, np.ones(self.size)*time))
         f = open(fpath, 'w')
         f.write('%d\n' % self.size)
