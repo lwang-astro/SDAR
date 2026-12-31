@@ -199,6 +199,10 @@ class TestSDARTools(unittest.TestCase):
         expected = 2.0 * np.pi * np.sqrt(a ** 3 / (G * M))
         self.assertAlmostEqual(period, expected, places=10)
 
+    def test_calc_tgw_hyperbolic_returns_nan(self):
+        res = sdar.calcTGW(30.0, 30.0, 1e-7, 1.5)
+        self.assertTrue(np.isnan(res))
+
 
 if __name__ == "__main__":
     unittest.main()
